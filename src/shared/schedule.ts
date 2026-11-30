@@ -167,6 +167,40 @@ export type OverrideUpdate = z.infer<typeof OverrideUpdate>;
 export const OverrideList = z.object({ overrides: z.array(ShiftOverride) });
 export type OverrideList = z.infer<typeof OverrideList>;
 
+// --- Veröffentlichen (f06c5243) ---------------------------------------------------
+export const PublishedAssignment = z.object({
+  employeeId: z.uuid(),
+  locationId: z.uuid(),
+  date: z.string(),
+  start: z.string(),
+  end: z.string(),
+});
+export type PublishedAssignment = z.infer<typeof PublishedAssignment>;
+export const PublishedShift = z.object({
+  locationId: z.uuid(),
+  date: z.string(),
+  start: z.string(),
+  end: z.string(),
+  people: z.number().int(),
+});
+export type PublishedShift = z.infer<typeof PublishedShift>;
+export const PublicationSnapshot = z.object({
+  assignments: z.array(PublishedAssignment),
+  shifts: z.array(PublishedShift),
+});
+export type PublicationSnapshot = z.infer<typeof PublicationSnapshot>;
+export const PublicationInfo = z.object({
+  publishedAt: z.iso.datetime({ offset: true }),
+  actorEmail: z.string().nullable(),
+  version: Version,
+});
+export type PublicationInfo = z.infer<typeof PublicationInfo>;
+export const Publication = PublicationInfo.extend({
+  weekStart: z.string(),
+  snapshot: PublicationSnapshot,
+});
+export type Publication = z.infer<typeof Publication>;
+
 export const ScheduleWeek = z.object({
   start: z.string(),
   today: z.string(),
@@ -176,6 +210,7 @@ export const ScheduleWeek = z.object({
   absences: z.array(Absence),
   rules: z.array(AvailabilityRule),
   overrides: z.array(ShiftOverride).default([]),
+  publication: Publication.nullable().optional(),
 });
 export type ScheduleWeek = z.infer<typeof ScheduleWeek>;
 
@@ -1114,3 +1149,251 @@ export function aloneEntries(
 /** "Anna Berg wäre dann allein: Gebäude 21 Mi 18.11. 08:00–12:00" */
 export const aloneLine = (x: AloneImpactEntry) =>
   `${x.employeeName} wäre dann allein: ${x.locationName} ${SHORT_WEEKDAY[weekdayOf(x.date)]} ${formatDate(x.date, false)} ${x.start}–${x.end}`;
+
+// --- Veröffentlichen (f06c5243): snapshot and diff ------------------------------------
+export const MAX_PUBLISH_WEEKS = 12;
+const isMondayDate = (d: string) => weekdayOf(d) === "mon";
+export const PublishInput = z
+  .object({
+    weeks: z
+      .array(
+        z.object({
+          start: IsoDate.refine(
+            isMondayDate,
+            "Die Woche muss am Montag beginnen.",
+          ),
+          version: Version.nullable(),
+        }),
+      )
+      .min(1, "Bitte mindestens eine Woche wählen.")
+      .max(MAX_PUBLISH_WEEKS, `Höchstens ${MAX_PUBLISH_WEEKS} Wochen.`),
+  })
+  .refine((v) => new Set(v.weeks.map((w) => w.start)).size === v.weeks.length, {
+    path: ["weeks"],
+    error: "Jede Woche nur einmal.",
+  });
+export type PublishInput = z.infer<typeof PublishInput>;
+
+export const PublicationWeek = z.object({
+  start: z.string(),
+  publication: PublicationInfo.nullable(),
+  changes: z.array(z.string()),
+});
+export type PublicationWeek = z.infer<typeof PublicationWeek>;
+export const PublicationList = z.object({ weeks: z.array(PublicationWeek) });
+export type PublicationList = z.infer<typeof PublicationList>;
+
+/** Snapshot of one week (Mon–Sun) of all active locations in `data`. */
+export function buildSnapshot(
+  data: Pick<ScheduleWeek, "locations" | "assignments" | "overrides">,
+  weekStart: string,
+): PublicationSnapshot {
+  const end = addDays(weekStart, 6);
+  const assignments = data.assignments
+    .filter((a) => a.date >= weekStart && a.date <= end)
+    .map(({ employeeId, locationId, date, start, end }) => ({
+      employeeId,
+      locationId,
+      date,
+      start,
+      end,
+    }))
+    .sort(byPlace);
+  const shifts: PublishedShift[] = [];
+  for (const l of data.locations)
+    for (let i = 0; i < 7; i++) {
+      const date = addDays(weekStart, i);
+      for (const s of effectiveShifts(l, date, data.overrides).shifts)
+        shifts.push({
+          locationId: l.id,
+          date,
+          start: s.start,
+          end: s.end,
+          people: s.people,
+        });
+    }
+  return { assignments, shifts: shifts.sort(byPlace) };
+}
+
+const byPlace = (
+  a: { locationId: string; date: string; start: string; end: string },
+  b: { locationId: string; date: string; start: string; end: string },
+) =>
+  a.date.localeCompare(b.date) ||
+  a.locationId.localeCompare(b.locationId) ||
+  a.start.localeCompare(b.start) ||
+  a.end.localeCompare(b.end);
+
+type Times = { start: string; end: string };
+type ShiftTimes = Times & { people: number };
+export type ShiftChange = {
+  locationId: string;
+  date: string;
+  kind: "added" | "changed" | "cancelled";
+  before?: ShiftTimes;
+  after?: ShiftTimes;
+};
+export type PublicationDiff = {
+  added: Assignment[];
+  timeChanged: { assignment: Assignment; before: Times }[];
+  removed: PublishedAssignment[];
+  shifts: ShiftChange[];
+  count: number;
+};
+
+const sameAsg = (a: PublishedAssignment, b: PublishedAssignment) =>
+  a.employeeId === b.employeeId &&
+  a.locationId === b.locationId &&
+  a.date === b.date;
+
+/**
+ * Current week vs. the published snapshot — a pure diff, so "out and in again
+ * identically" is no change (AC3). Matching is greedy and ordered by time.
+ */
+export function publicationDiff(
+  week: Pick<ScheduleWeek, "locations" | "assignments" | "overrides" | "start">,
+  snap: PublicationSnapshot,
+): PublicationDiff {
+  const end = addDays(week.start, 6);
+  const current = week.assignments
+    .filter((a) => a.date >= week.start && a.date <= end)
+    .sort(byPlace);
+  const left = [...snap.assignments].sort(byPlace);
+  const rest: Assignment[] = [];
+  for (const a of current) {
+    const i = left.findIndex(
+      (p) => sameAsg(p, a) && p.start === a.start && p.end === a.end,
+    );
+    if (i >= 0) left.splice(i, 1);
+    else rest.push(a);
+  }
+  const added: Assignment[] = [];
+  const timeChanged: PublicationDiff["timeChanged"] = [];
+  for (const a of rest) {
+    const i = left.findIndex(
+      (p) =>
+        sameAsg(p, a) &&
+        overlaps(toMin(a.start), toMin(a.end), toMin(p.start), toMin(p.end)),
+    );
+    if (i >= 0) {
+      const [p] = left.splice(i, 1) as [PublishedAssignment];
+      timeChanged.push({
+        assignment: a,
+        before: { start: p.start, end: p.end },
+      });
+    } else added.push(a);
+  }
+  const removed = left;
+
+  // shifts per location and day
+  const now = buildSnapshot(week, week.start).shifts;
+  const before = [...snap.shifts];
+  const newOnes: PublishedShift[] = [];
+  for (const s of now) {
+    const i = before.findIndex(
+      (p) =>
+        p.locationId === s.locationId &&
+        p.date === s.date &&
+        p.start === s.start &&
+        p.end === s.end &&
+        p.people === s.people,
+    );
+    if (i >= 0) before.splice(i, 1);
+    else newOnes.push(s);
+  }
+  const shifts: ShiftChange[] = [];
+  const t = (s: PublishedShift): ShiftTimes => ({
+    start: s.start,
+    end: s.end,
+    people: s.people,
+  });
+  for (const s of newOnes) {
+    const i = before.findIndex(
+      (p) =>
+        p.locationId === s.locationId &&
+        p.date === s.date &&
+        (p.start === s.start || p.end === s.end),
+    );
+    if (i >= 0) {
+      const [p] = before.splice(i, 1) as [PublishedShift];
+      shifts.push({
+        locationId: s.locationId,
+        date: s.date,
+        kind: "changed",
+        before: t(p),
+        after: t(s),
+      });
+    } else
+      shifts.push({
+        locationId: s.locationId,
+        date: s.date,
+        kind: "added",
+        after: t(s),
+      });
+  }
+  for (const p of before)
+    shifts.push({
+      locationId: p.locationId,
+      date: p.date,
+      kind: "cancelled",
+      before: t(p),
+    });
+  shifts.sort(
+    (a, b) =>
+      a.date.localeCompare(b.date) ||
+      a.locationId.localeCompare(b.locationId) ||
+      (a.after ?? a.before)?.start.localeCompare(
+        (b.after ?? b.before)?.start ?? "",
+      ) ||
+      0,
+  );
+  return {
+    added,
+    timeChanged,
+    removed,
+    shifts,
+    count: added.length + timeChanged.length + removed.length + shifts.length,
+  };
+}
+
+/** German lines for the publish dialog (AC4). */
+export function changeLines(
+  diff: PublicationDiff,
+  names: {
+    employee: (id: string) => string;
+    location: (id: string) => string;
+  },
+): string[] {
+  const day = (d: string) =>
+    `${SHORT_WEEKDAY[weekdayOf(d)]} ${formatDate(d, false)}`;
+  const who = (a: PublishedAssignment) =>
+    `${names.employee(a.employeeId)} · ${names.location(a.locationId)} · ${day(a.date)}`;
+  type Line = { key: string; text: string };
+  const lines: Line[] = [
+    ...diff.added.map((a) => ({
+      key: `${a.date}${a.start}`,
+      text: `neu: ${who(a)} ${a.start}–${a.end}`,
+    })),
+    ...diff.timeChanged.map(({ assignment: a, before: b }) => ({
+      key: `${a.date}${a.start}`,
+      text: `Zeit geändert: ${who(a)} ${a.start}–${a.end} (vorher ${b.start}–${b.end})`,
+    })),
+    ...diff.removed.map((a) => ({
+      key: `${a.date}${a.start}`,
+      text: `ausgeteilt: ${who(a)} ${a.start}–${a.end}`,
+    })),
+    ...diff.shifts.map((s) => {
+      const where = `${names.location(s.locationId)} · ${day(s.date)}`;
+      const x = (v?: ShiftTimes) =>
+        v ? `${v.start}–${v.end} (Soll ${v.people})` : "";
+      const text =
+        s.kind === "added"
+          ? `Schicht zusätzlich: ${where} ${x(s.after)}`
+          : s.kind === "cancelled"
+            ? `Schicht entfällt: ${where} ${x(s.before)}`
+            : `Schicht geändert: ${where} ${x(s.after)} (vorher ${x(s.before)})`;
+      return { key: `${s.date}${(s.after ?? s.before)?.start}`, text };
+    }),
+  ];
+  return lines.sort((a, b) => a.key.localeCompare(b.key)).map((l) => l.text);
+}

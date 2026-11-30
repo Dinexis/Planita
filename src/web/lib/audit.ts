@@ -18,4 +18,6 @@ export const AUDIT_ACTION_LABELS: Record<AuditEntry["action"], string> = {
   shift_cancelled: "Schicht entfällt",
   shift_reset: "Schicht zurückgesetzt",
   shift_deleted: "Schicht gelöscht",
+  published: "veröffentlicht",
+  unpublished: "Veröffentlichung zurückgenommen",
 };

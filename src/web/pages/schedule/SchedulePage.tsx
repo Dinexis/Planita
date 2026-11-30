@@ -24,6 +24,8 @@ import {
   isAlone,
   isOutdated,
   leftAlone,
+  type PublicationDiff,
+  publicationDiff,
   type ScheduleLocation,
   ScheduleWeek,
   shiftsAt,
@@ -38,12 +40,14 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Pill } from "@/components/ui/pill";
 import { Status } from "@/components/ui/status";
 import { ApiError, apiFetch } from "@/lib/api";
+import { formatDateTime } from "@/lib/locations";
 import { useCan } from "@/lib/permissions";
 import { todayInBerlin } from "@/lib/time";
 import { cn } from "@/lib/utils";
 import { AssignDialog, type Shift } from "./AssignDialog";
 import { CopyList } from "./CopyList";
 import { CopyWeekDialog } from "./CopyWeekDialog";
+import { PublishDialog } from "./PublishDialog";
 import { ScheduleHistory } from "./ScheduleHistory";
 import { employeeColor, layoutLanes, minuteAt, timeRange } from "./timeline";
 
@@ -75,6 +79,20 @@ function useIsDesktop() {
   return desktop;
 }
 
+// "seit Veröffentlichung geändert" (f06c5243): one diff per loaded week
+const diffCache = new WeakMap<ScheduleWeek, PublicationDiff | null>();
+export function diffOf(week: ScheduleWeek): PublicationDiff | null {
+  if (!diffCache.has(week))
+    diffCache.set(
+      week,
+      week.publication
+        ? publicationDiff(week, week.publication.snapshot)
+        : null,
+    );
+  return diffCache.get(week) ?? null;
+}
+const CHANGED = "seit Veröffentlichung geändert";
+
 /** Notes in words for one assignment (ADR-011: never colour only). */
 function notesFor(
   a: Assignment,
@@ -103,6 +121,11 @@ function notesFor(
     ).blocks)
       notes.push(`Konflikt: ${c.message}`);
   if (isAlone(a, week)) notes.push(ALONE_NOTE);
+  const diff = diffOf(week);
+  if (diff?.added.some((x) => x.id === a.id)) notes.push(CHANGED);
+  const moved = diff?.timeChanged.find((x) => x.assignment.id === a.id);
+  if (moved)
+    notes.push(`${CHANGED} (vorher ${moved.before.start}–${moved.before.end})`);
   return notes;
 }
 
@@ -121,7 +144,13 @@ function NotePills({ notes }: { notes: string[] }) {
   return notes.map((n) => (
     <Pill
       key={n}
-      variant={n.startsWith("Konflikt") ? "accent" : undefined}
+      variant={
+        n.startsWith("Konflikt")
+          ? "accent"
+          : n.startsWith(CHANGED)
+            ? "brand"
+            : undefined
+      }
       className={n === "passt nicht mehr" ? "border-dashed" : undefined}
     >
       {n}
@@ -507,6 +536,22 @@ function DayCell({
   const chosen = here.find((a) => a.id === selected);
   const cov = coverageText(coverageFor(location, date, here, week.overrides));
   const dayLabel = `${SHORT[day]} ${formatDate(date, false)}`;
+  const diff = diffOf(week);
+  const shiftChanges = (diff?.shifts ?? []).filter(
+    (s) => s.locationId === location.id && s.date === date,
+  );
+  const changeOf = (w: { start: string; end: string }) =>
+    shiftChanges.find(
+      (s) => s.after && s.after.start === w.start && s.after.end === w.end,
+    );
+  const goneShifts = shiftChanges.filter((s) => s.kind === "cancelled");
+  const removed = (diff?.removed ?? []).filter(
+    (r) => r.locationId === location.id && r.date === date,
+  );
+  const removedName = (id: string) => {
+    const e = week.employees.find((x) => x.id === id);
+    return e ? `${e.lastName}, ${e.firstName}` : "unbekannt";
+  };
   return (
     <section
       aria-label={dayLabel}
@@ -545,6 +590,16 @@ function DayCell({
                 angepasst (normal {w.base.start}–{w.base.end})
               </Pill>
             )}
+            {changeOf(w)?.kind === "added" && (
+              <Pill variant="brand">zusätzlich seit Veröffentlichung</Pill>
+            )}
+            {changeOf(w)?.kind === "changed" && (
+              <Pill variant="brand">
+                geändert seit Veröffentlichung (vorher{" "}
+                {changeOf(w)?.before?.start}–{changeOf(w)?.before?.end}, Soll{" "}
+                {changeOf(w)?.before?.people})
+              </Pill>
+            )}
             {editable && (
               <Button
                 size="sm"
@@ -570,6 +625,17 @@ function DayCell({
               {c.base.start}–{c.base.end}
             </span>
             <Pill>entfällt</Pill>
+          </span>
+        ))}
+        {goneShifts.map((s) => (
+          <span
+            key={`gone-${s.before?.start}-${s.before?.end}`}
+            className="flex flex-wrap items-center gap-1 text-caption"
+          >
+            <span className="tabular-nums text-ink-2 line-through">
+              {s.before?.start}–{s.before?.end}
+            </span>
+            <Pill variant="brand">entfällt seit Veröffentlichung</Pill>
           </span>
         ))}
         {!past && hasException && (
@@ -604,6 +670,26 @@ function DayCell({
             editable={editable}
             onClose={() => setSelected(null)}
           />
+        )}
+        {removed.length > 0 && (
+          <div className="grid gap-0.5">
+            <span className="text-caption text-ink-2">
+              Ausgeteilt seit Veröffentlichung
+            </span>
+            <ul
+              aria-label="Ausgeteilt seit Veröffentlichung"
+              className="grid gap-0.5 text-caption"
+            >
+              {removed.map((r) => (
+                <li
+                  key={`${r.employeeId}-${r.start}`}
+                  className="text-ink-2 line-through"
+                >
+                  ausgeteilt: {removedName(r.employeeId)} {r.start}–{r.end}
+                </li>
+              ))}
+            </ul>
+          </div>
         )}
         {cov.status !== "none" && (
           <div className="grid gap-0.5">
@@ -716,6 +802,90 @@ function HoursTable({ week }: { week: ScheduleWeek }) {
   );
 }
 
+/** "veröffentlicht am …" / "nicht veröffentlicht" + withdraw (f06c5243). */
+function PublicationStatus({
+  week,
+  editable,
+}: {
+  week: ScheduleWeek;
+  editable: boolean;
+}) {
+  const queryClient = useQueryClient();
+  const [confirm, setConfirm] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const p = week.publication;
+  if (!p) return <p className="text-sm text-ink-2">nicht veröffentlicht</p>;
+  const count = diffOf(week)?.count ?? 0;
+  async function withdraw() {
+    if (!p) return;
+    setError(null);
+    try {
+      await apiFetch(
+        `/schedule/publications/${week.start}?version=${p.version}`,
+        { method: "DELETE", auth: true },
+      );
+    } catch (e) {
+      setError(
+        e instanceof ApiError && e.code === "version_conflict"
+          ? "Inzwischen geändert – bitte erneut prüfen."
+          : "Zurücknehmen fehlgeschlagen.",
+      );
+    }
+    setConfirm(false);
+    void queryClient.invalidateQueries({ queryKey: ["schedule-week"] });
+    void queryClient.invalidateQueries({ queryKey: ["schedule-publications"] });
+    void queryClient.invalidateQueries({ queryKey: ["schedule-history"] });
+  }
+  return (
+    <div className="flex flex-wrap items-center gap-2 text-sm">
+      <Pill variant="brand">veröffentlicht</Pill>
+      <span>
+        am {formatDateTime(p.publishedAt)}
+        {p.actorEmail ? ` (${p.actorEmail})` : ""}
+        {count > 0 &&
+          ` · ${count} ${count === 1 ? "Änderung" : "Änderungen"} seitdem`}
+      </span>
+      {editable && !confirm && (
+        <Button
+          size="sm"
+          variant="ghost"
+          className="h-6 px-2"
+          onClick={() => setConfirm(true)}
+        >
+          Zurücknehmen
+        </Button>
+      )}
+      {confirm && (
+        <span
+          role="group"
+          aria-label="Veröffentlichung zurücknehmen"
+          className="flex flex-wrap items-center gap-1.5"
+        >
+          Veröffentlichung von KW {isoWeek(week.start)} zurücknehmen?
+          Markierungen verschwinden.
+          <Button
+            size="sm"
+            variant="destructive"
+            className="h-6 px-2"
+            onClick={withdraw}
+          >
+            Ja, zurücknehmen
+          </Button>
+          <Button
+            size="sm"
+            variant="ghost"
+            className="h-6 px-2"
+            onClick={() => setConfirm(false)}
+          >
+            Abbrechen
+          </Button>
+        </span>
+      )}
+      {error && <span className="text-destructive">{error}</span>}
+    </div>
+  );
+}
+
 /** /schichtplan — weekly plan per location (story a238fced). */
 export function SchedulePage() {
   const canView = useCan("schedule.manage");
@@ -727,6 +897,7 @@ export function SchedulePage() {
   const days = weekDays(start);
   const [shift, setShift] = useState<Shift | null>(null);
   const [copying, setCopying] = useState(false);
+  const [publishing, setPublishing] = useState(false);
 
   const query = useQuery({
     queryKey: ["schedule-week", start],
@@ -764,11 +935,26 @@ export function SchedulePage() {
             KW {isoWeek(start)} · {formatDate(start, false)}–
             {formatDate(addDays(start, 6))}
           </p>
+          {week && (
+            <PublicationStatus
+              week={week}
+              editable={desktop && start >= thisWeek}
+            />
+          )}
         </div>
         <div className="flex flex-wrap gap-2">
           {desktop && week && week.locations.length > 0 && (
             <Button size="sm" onClick={() => setCopying(true)}>
               Woche übernehmen
+            </Button>
+          )}
+          {desktop && week && week.locations.length > 0 && (
+            <Button
+              size="sm"
+              variant="outline"
+              onClick={() => setPublishing(true)}
+            >
+              Veröffentlichen
             </Button>
           )}
           <Button
@@ -894,6 +1080,13 @@ export function SchedulePage() {
         </Card>
       )}
       {week && <HoursTable week={week} />}
+      {publishing && (
+        <PublishDialog
+          from={thisWeek}
+          preselect={start >= thisWeek ? start : null}
+          onClose={() => setPublishing(false)}
+        />
+      )}
       {week && copying && (
         <CopyWeekDialog week={week} onClose={() => setCopying(false)} />
       )}

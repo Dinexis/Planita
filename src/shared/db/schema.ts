@@ -506,3 +506,27 @@ export const scheduleCopies = pgTable(
   },
   (t) => [index("schedule_copies_created_idx").on(t.createdAt.desc())],
 );
+
+// --- Veröffentlichen (f06c5243): snapshot of one week, all active locations ------
+// The row is deleted when the publication is withdrawn; history is in audit_events.
+export const schedulePublications = pgTable(
+  "schedule_publications",
+  {
+    weekStart: date("week_start", { mode: "string" }).primaryKey(),
+    snapshot: jsonb("snapshot").notNull(),
+    publishedBy: uuid("published_by").references(() => users.id, {
+      onDelete: "set null",
+    }),
+    publishedAt: timestamp("published_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+    version: integer("version").notNull().default(1),
+    ...timestamps,
+  },
+  (t) => [
+    check(
+      "schedule_publications_monday_check",
+      sql`extract(isodow from ${t.weekStart}) = 1`,
+    ),
+  ],
+);

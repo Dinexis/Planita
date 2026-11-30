@@ -1,7 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import { z } from "zod";
-import { formatDate, weekdayOf } from "#shared/availability.js";
+import { formatDate, isoWeek, weekdayOf } from "#shared/availability.js";
 import { AuditAction, type Weekday } from "#shared/locations.js";
 import type { ScheduleWeek } from "#shared/schedule.js";
 import { Button } from "@/components/ui/button";
@@ -34,6 +34,7 @@ type Snap = {
   baseEnd?: string | null;
   people?: number | null;
   aloneConfirmed?: boolean;
+  changes?: number;
 };
 const SHIFT_LABELS: Record<string, string> = {
   shift_added: "Schicht hinzugefügt",
@@ -126,6 +127,31 @@ export function ScheduleHistory({
               | undefined;
             const snap = change?.to ?? change?.from;
             const reason = reasonOf(entry.changes.reason);
+            if (
+              (entry.action === "published" ||
+                entry.action === "unpublished") &&
+              snap
+            ) {
+              const n = Number(snap.changes ?? 0);
+              return (
+                <li key={entry.id}>
+                  <span className="font-medium">
+                    {entry.action === "published"
+                      ? "veröffentlicht"
+                      : "Veröffentlichung zurückgenommen"}
+                  </span>
+                  : KW {isoWeek(snap.date)}
+                  {entry.action === "published" &&
+                    n > 0 &&
+                    ` (${n} ${n === 1 ? "Änderung" : "Änderungen"})`}
+                  <span className="text-muted-foreground">
+                    {" "}
+                    – von {entry.actorEmail ?? "unbekannt"} am{" "}
+                    {formatDateTime(entry.occurredAt)}
+                  </span>
+                </li>
+              );
+            }
             return (
               <li key={entry.id}>
                 <span className="font-medium">

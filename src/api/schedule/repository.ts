@@ -12,6 +12,7 @@ import {
   locationStaffing,
   locations,
   scheduleCopies,
+  schedulePublications,
   shiftAssignments,
   shiftOverrides,
   users,
@@ -21,6 +22,8 @@ import type {
   AssignInput,
   Assignment,
   CopyInput,
+  Publication,
+  PublicationSnapshot,
   ScheduleCopy,
   ScheduleWeek,
   ShiftOverride,
@@ -83,10 +86,42 @@ export type UndoCopyResult =
   | { kind: "conflict"; current: ScheduleCopy }
   | { kind: "not_found" };
 
+/** One week to publish (f06c5243); `version` null = first publication. */
+export type PublishWrite = {
+  start: string;
+  version: number | null;
+  snapshot: PublicationSnapshot;
+  changes: number;
+};
+export type PublishResult =
+  | { kind: "ok" }
+  | { kind: "conflict"; weeks: string[] };
+export type UnpublishResult =
+  | { kind: "ok" }
+  | { kind: "conflict"; current: Publication }
+  | { kind: "not_found" };
+
 export interface ScheduleRepository {
   week(start: string, today: string): Promise<ScheduleWeek>;
   /** Same shape as `week` for any date range [start, end] (040cdd74). */
   range(start: string, end: string, today: string): Promise<ScheduleWeek>;
+  /** Publications with week_start in [from, to] (f06c5243). */
+  publications(from: string, to: string): Promise<Publication[]>;
+  /** ONE statement: publish all weeks (version-checked) + audit per location; all or nothing. */
+  publish(
+    weeks: PublishWrite[],
+    locationIds: string[],
+    actorId: string,
+  ): Promise<PublishResult>;
+  /** ONE statement: version-checked delete + audit per location. */
+  unpublish(
+    start: string,
+    version: number,
+    locationIds: string[],
+    actorId: string,
+  ): Promise<UnpublishResult>;
+  /** "Vorname Nachname" by id, including inactive employees. */
+  employeeNames(ids: string[]): Promise<Record<string, string>>;
   /** Date of the employee's last assignment on or after `from`, or null. */
   lastAssignmentDate(employeeId: string, from: string): Promise<string | null>;
   get(id: string): Promise<Assignment | null>;
@@ -162,6 +197,11 @@ const snapshot = (
   shiftEnd: a.shiftEnd,
 });
 
+function isDivisionByZero(error: unknown) {
+  const e = error as { code?: string; cause?: { code?: string } };
+  return (e.code ?? e.cause?.code) === "22012";
+}
+
 function isExclusionViolation(error: unknown) {
   const e = error as { code?: string; cause?: { code?: string } };
   return (e.code ?? e.cause?.code) === "23P01";
@@ -186,8 +226,135 @@ const copyCols = (
 export class DrizzleScheduleRepository implements ScheduleRepository {
   constructor(private readonly db: Db) {}
 
-  week(start: string, today: string): Promise<ScheduleWeek> {
-    return this.range(start, addDays(start, 6), today);
+  async week(start: string, today: string): Promise<ScheduleWeek> {
+    const [data, pubs] = await Promise.all([
+      this.range(start, addDays(start, 6), today),
+      this.publications(start, start),
+    ]);
+    return { ...data, publication: pubs[0] ?? null };
+  }
+
+  async publications(from: string, to: string): Promise<Publication[]> {
+    const r = await this.db.execute<{
+      weekStart: string;
+      snapshot: PublicationSnapshot;
+      publishedAt: string | Date;
+      actorEmail: string | null;
+      version: number;
+    }>(sql`
+      select p.week_start::text as "weekStart", p.snapshot, p.published_at as "publishedAt",
+        u.email as "actorEmail", p.version
+      from ${schedulePublications} p left join ${users} u on u.id = p.published_by
+      where p.week_start between ${from}::date and ${to}::date
+      order by p.week_start`);
+    return r.rows.map((x) => ({ ...x, publishedAt: iso(x.publishedAt) }));
+  }
+
+  async publish(
+    weeks: PublishWrite[],
+    locationIds: string[],
+    actorId: string,
+  ): Promise<PublishResult> {
+    const rows = JSON.stringify(
+      weeks.map((w) => ({
+        week_start: w.start,
+        version: w.version,
+        snapshot: w.snapshot,
+      })),
+    );
+    // audit ids come from the application (ADR-004): one row per week × location
+    const audits = JSON.stringify(
+      weeks.flatMap((w) =>
+        locationIds.map((l) => ({
+          id: uuidv7(),
+          location_id: l,
+          changes: {
+            entry: {
+              from: null,
+              to: { date: w.start, kind: "week", changes: w.changes },
+            },
+          },
+        })),
+      ),
+    );
+    try {
+      // All or nothing: a duplicate first publication fails on the primary key,
+      // a stale version makes the hit count short → division by zero aborts
+      // the whole statement (neon-http has no transactions, ADR-004).
+      await this.db.execute(sql`
+        with r as (
+          select * from jsonb_to_recordset(${rows}::jsonb) as x(week_start date, version int, snapshot jsonb)
+        ), ins as (
+          insert into ${schedulePublications} (week_start, snapshot, published_by)
+          select r.week_start, r.snapshot, ${actorId}::uuid from r where r.version is null
+          returning week_start
+        ), upd as (
+          update ${schedulePublications} p
+          set snapshot = r.snapshot, published_by = ${actorId}::uuid, published_at = now(),
+            version = p.version + 1, updated_at = now()
+          from r where r.version is not null and p.week_start = r.week_start and p.version = r.version
+          returning p.week_start
+        ), a as (
+          insert into ${auditEvents} (id, entity_type, entity_id, action, actor_user_id, changes)
+          select x.id, ${ENTITY_TYPE}::text, x.location_id, 'published', ${actorId}::uuid, x.changes
+          from jsonb_to_recordset(${audits}::jsonb) as x(id uuid, location_id uuid, changes jsonb)
+        )
+        select 1 / (case when (select count(*) from ins) + (select count(*) from upd) = ${weeks.length} then 1 else 0 end) as ok`);
+      return { kind: "ok" };
+    } catch (error) {
+      if (!isUnique(error) && !isDivisionByZero(error)) throw error;
+      const current = await this.publications(
+        weeks.map((w) => w.start).sort()[0] as string,
+        weeks
+          .map((w) => w.start)
+          .sort()
+          .at(-1) as string,
+      );
+      const stale = weeks
+        .filter((w) => {
+          const c = current.find((p) => p.weekStart === w.start);
+          return (c?.version ?? null) !== w.version;
+        })
+        .map((w) => w.start);
+      return { kind: "conflict", weeks: stale };
+    }
+  }
+
+  async unpublish(
+    start: string,
+    version: number,
+    locationIds: string[],
+    actorId: string,
+  ): Promise<UnpublishResult> {
+    const audits = JSON.stringify(
+      locationIds.map((l) => ({
+        id: uuidv7(),
+        location_id: l,
+        changes: { entry: { from: { date: start, kind: "week" }, to: null } },
+      })),
+    );
+    const r = await this.db.execute<{ n: number }>(sql`
+      with d as (
+        delete from ${schedulePublications} where week_start = ${start}::date and version = ${version}
+        returning week_start
+      ), a as (
+        insert into ${auditEvents} (id, entity_type, entity_id, action, actor_user_id, changes)
+        select x.id, ${ENTITY_TYPE}::text, x.location_id, 'unpublished', ${actorId}::uuid, x.changes
+        from jsonb_to_recordset(${audits}::jsonb) as x(id uuid, location_id uuid, changes jsonb)
+        where exists (select 1 from d)
+      )
+      select count(*)::int as n from d`);
+    if ((r.rows[0]?.n ?? 0) > 0) return { kind: "ok" };
+    const [current] = await this.publications(start, start);
+    return current ? { kind: "conflict", current } : { kind: "not_found" };
+  }
+
+  async employeeNames(ids: string[]) {
+    if (ids.length === 0) return {};
+    const r = await this.db.execute<{ id: string; name: string }>(sql`
+      select id, first_name || ' ' || last_name as name from ${employees}
+      where id::text in (select jsonb_array_elements_text(${JSON.stringify(ids)}::jsonb))`);
+    return Object.fromEntries(r.rows.map((x) => [x.id, x.name]));
   }
 
   async lastAssignmentDate(employeeId: string, from: string) {

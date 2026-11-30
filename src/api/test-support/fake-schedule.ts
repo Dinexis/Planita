@@ -8,6 +8,7 @@ import {
   type AssignInput,
   type Assignment,
   type CopyInput,
+  type Publication,
   type ScheduleCopy,
   type ScheduleWeek,
   type ShiftOverride,
@@ -19,10 +20,13 @@ import type {
   DeactivateResult,
   OverrideResult,
   OverrideWrite,
+  PublishResult,
+  PublishWrite,
   RemoveResult,
   ScheduleRepository,
   Target,
   UndoCopyResult,
+  UnpublishResult,
 } from "../schedule/repository.js";
 import type { InMemoryAvailabilityRepository } from "./fake-availability.js";
 import type {
@@ -44,6 +48,7 @@ export class InMemoryScheduleRepository implements ScheduleRepository {
   /** assignment id → copy id (the DB column copy_id) */
   copyOf = new Map<string, string>();
   audit: Logged[] = [];
+  published = new Map<string, Publication>();
   constructor(
     private readonly deps: {
       locations: InMemoryLocationRepository;
@@ -74,8 +79,81 @@ export class InMemoryScheduleRepository implements ScheduleRepository {
     });
   }
 
-  week(start: string, today: string): Promise<ScheduleWeek> {
-    return this.range(start, addDays(start, 6), today);
+  async week(start: string, today: string): Promise<ScheduleWeek> {
+    const data = await this.range(start, addDays(start, 6), today);
+    return { ...data, publication: this.published.get(start) ?? null };
+  }
+
+  async publications(from: string, to: string) {
+    return [...this.published.values()]
+      .filter((p) => p.weekStart >= from && p.weekStart <= to)
+      .sort((a, b) => a.weekStart.localeCompare(b.weekStart));
+  }
+
+  async publish(
+    weeks: PublishWrite[],
+    locationIds: string[],
+  ): Promise<PublishResult> {
+    const stale = weeks
+      .filter(
+        (w) => (this.published.get(w.start)?.version ?? null) !== w.version,
+      )
+      .map((w) => w.start);
+    if (stale.length) return { kind: "conflict", weeks: stale };
+    for (const w of weeks) {
+      this.published.set(w.start, {
+        weekStart: w.start,
+        snapshot: w.snapshot,
+        publishedAt: now(),
+        actorEmail: "anke@example.org",
+        version: (w.version ?? 0) + 1,
+      });
+      for (const l of locationIds)
+        this.audit.push({
+          id: uuidv7(),
+          locationId: l,
+          action: "published",
+          actorEmail: "anke@example.org",
+          occurredAt: now(),
+          changes: {
+            entry: {
+              from: null,
+              to: { date: w.start, kind: "week", changes: w.changes },
+            },
+          },
+        });
+    }
+    return { kind: "ok" };
+  }
+
+  async unpublish(
+    start: string,
+    version: number,
+    locationIds: string[],
+  ): Promise<UnpublishResult> {
+    const cur = this.published.get(start);
+    if (!cur) return { kind: "not_found" };
+    if (cur.version !== version) return { kind: "conflict", current: cur };
+    this.published.delete(start);
+    for (const l of locationIds)
+      this.audit.push({
+        id: uuidv7(),
+        locationId: l,
+        action: "unpublished",
+        actorEmail: "anke@example.org",
+        occurredAt: now(),
+        changes: { entry: { from: { date: start, kind: "week" }, to: null } },
+      });
+    return { kind: "ok" };
+  }
+
+  async employeeNames(ids: string[]) {
+    return Object.fromEntries(
+      ids.flatMap((id) => {
+        const e = this.deps.employees.rows.get(id);
+        return e ? [[id, `${e.firstName} ${e.lastName}`]] : [];
+      }),
+    );
   }
 
   async lastAssignmentDate(employeeId: string, from: string) {

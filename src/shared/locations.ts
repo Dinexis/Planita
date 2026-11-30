@@ -137,6 +137,9 @@ export const AuditAction = z.enum([
   "shift_cancelled",
   "shift_reset",
   "shift_deleted",
+  // publication of a week (f06c5243), recorded on every active location
+  "published",
+  "unpublished",
 ]);
 export type AuditAction = z.infer<typeof AuditAction>;
 

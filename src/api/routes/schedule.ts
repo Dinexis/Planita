@@ -10,15 +10,21 @@ import {
   aloneEntries,
   aloneLine,
   assignmentWindowOk,
+  buildSnapshot,
   CopyInput,
+  changeLines,
   DeactivateBody,
   effectiveShifts,
   evaluateCandidate,
   isAlone,
   leftAlone,
+  MAX_PUBLISH_WEEKS,
   OverrideInput,
   OverrideUpdate,
+  type PublicationDiff,
+  PublishInput,
   planCopy,
+  publicationDiff,
   type ScheduleWeek,
   type ShiftOverride,
   todayInBerlin,
@@ -268,6 +274,162 @@ export function scheduleRoutes(
       },
     });
     return c.json({ entries: aloneEntries(list, range) }, 200);
+  });
+
+  // --- Veröffentlichen (f06c5243) -------------------------------------------------
+  /** Change lines of each published week in [from, from + n weeks). */
+  async function publicationWeeks(from: string, n: number) {
+    const end = addDays(from, n * 7 - 1);
+    const [data, pubs] = await Promise.all([
+      repo.range(from, end, today()),
+      repo.publications(from, end),
+    ]);
+    const removedIds = new Set<string>();
+    const diffs = new Map<string, PublicationDiff>();
+    for (const p of pubs) {
+      const d = publicationDiff({ ...data, start: p.weekStart }, p.snapshot);
+      diffs.set(p.weekStart, d);
+      for (const r of d.removed) removedIds.add(r.employeeId);
+    }
+    const known = new Map(
+      data.employees.map((e) => [e.id, `${e.lastName}, ${e.firstName}`]),
+    );
+    const extra = await repo.employeeNames(
+      [...removedIds].filter((id) => !known.has(id)),
+    );
+    const names = {
+      employee: (id: string) => known.get(id) ?? extra[id] ?? "unbekannt",
+      location: (id: string) =>
+        data.locations.find((l) => l.id === id)?.name ?? "inaktiver Standort",
+    };
+    return {
+      data,
+      weeks: Array.from({ length: n }, (_, i) => {
+        const start = addDays(from, i * 7);
+        const p = pubs.find((x) => x.weekStart === start);
+        const d = diffs.get(start);
+        return {
+          start,
+          publication: p
+            ? {
+                publishedAt: p.publishedAt,
+                actorEmail: p.actorEmail,
+                version: p.version,
+              }
+            : null,
+          changes: d ? changeLines(d, names) : [],
+          count: d?.count ?? 0,
+        };
+      }),
+    };
+  }
+
+  app.get("/schedule/publications", async (c) => {
+    const rawFrom = c.req.query("from");
+    const from = rawFrom === undefined ? today() : IsoDate.safeParse(rawFrom);
+    if (typeof from !== "string" && !from.success) return badDate(c, "from");
+    const n = Number(c.req.query("weeks") ?? 9);
+    if (!Number.isInteger(n) || n < 1 || n > MAX_PUBLISH_WEEKS)
+      return c.json(
+        {
+          error: "validation_failed",
+          issues: [{ field: "weeks", message: "1 bis 12 Wochen." }],
+          requestId: c.get("requestId"),
+        },
+        400,
+      );
+    const start = mondayOf(typeof from === "string" ? from : from.data);
+    const { weeks } = await publicationWeeks(start, n);
+    return c.json({ weeks: weeks.map(({ count: _, ...w }) => w) }, 200);
+  });
+
+  app.post("/schedule/publications", async (c) => {
+    const parsed = await parseJson(c, PublishInput);
+    if ("response" in parsed) return parsed.response;
+    const weeks = [...parsed.data.weeks].sort((a, b) =>
+      a.start.localeCompare(b.start),
+    );
+    const current = mondayOf(today());
+    if (weeks.some((w) => w.start < current)) return past(c);
+    const first = (weeks[0] as { start: string }).start;
+    const last = (weeks.at(-1) as { start: string }).start;
+    const span =
+      Math.round((Date.parse(last) - Date.parse(first)) / 604_800_000) + 1;
+    const { data, weeks: status } = await publicationWeeks(first, span);
+    const result = await repo.publish(
+      weeks.map((w) => ({
+        start: w.start,
+        version: w.version,
+        snapshot: buildSnapshot(data, w.start),
+        changes: status.find((s) => s.start === w.start)?.count ?? 0,
+      })),
+      data.locations.map((l) => l.id),
+      c.get("auth").userId,
+    );
+    if (result.kind === "conflict")
+      return c.json(
+        {
+          error: "version_conflict",
+          weeks: result.weeks,
+          requestId: c.get("requestId"),
+        },
+        409,
+      );
+    const pubs = await repo.publications(first, last);
+    return c.json(
+      {
+        weeks: weeks.map((w) => {
+          const p = pubs.find((x) => x.weekStart === w.start);
+          return {
+            start: w.start,
+            publication: p
+              ? {
+                  publishedAt: p.publishedAt,
+                  actorEmail: p.actorEmail,
+                  version: p.version,
+                }
+              : null,
+          };
+        }),
+      },
+      201,
+    );
+  });
+
+  app.delete("/schedule/publications/:start", async (c) => {
+    const start = IsoDate.safeParse(c.req.param("start"));
+    if (!start.success || mondayOf(start.data) !== start.data)
+      return badDate(c, "start");
+    const version = Number(c.req.query("version"));
+    if (!Number.isInteger(version) || version < 1) {
+      return c.json(
+        {
+          error: "validation_failed",
+          issues: [{ field: "version", message: "Version fehlt." }],
+          requestId: c.get("requestId"),
+        },
+        400,
+      );
+    }
+    if (start.data < mondayOf(today())) return past(c);
+    const data = await repo.range(start.data, addDays(start.data, 6), today());
+    const result = await repo.unpublish(
+      start.data,
+      version,
+      data.locations.map((l) => l.id),
+      c.get("auth").userId,
+    );
+    if (result.kind === "ok") return c.body(null, 204);
+    if (result.kind === "conflict")
+      return c.json(
+        {
+          error: "version_conflict",
+          current: result.current,
+          requestId: c.get("requestId"),
+        },
+        409,
+      );
+    return notFound(c);
   });
 
   app.get("/schedule/history", async (c) => {
