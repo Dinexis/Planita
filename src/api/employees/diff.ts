@@ -10,6 +10,7 @@ const PLAIN = [
   "weeklyMinutesOverride",
   "isFloater",
   "locationMode",
+  "requiresPartner",
   "note",
   "qualificationIds",
   "systemAccessIds",
@@ -38,7 +39,13 @@ export function diffEmployee(
   const changes: Changes = {};
   for (const f of PLAIN) {
     // profiles from before dc6c6578 have no locationMode → the default
-    const dflt = f === "locationMode" ? "all_except_blocked" : null;
+    // … and before 040cdd74 no requiresPartner → false
+    const dflt =
+      f === "locationMode"
+        ? "all_except_blocked"
+        : f === "requiresPartner"
+          ? false
+          : null;
     const from = before ? (before[f] ?? dflt) : null;
     const to = after[f] ?? dflt;
     if (JSON.stringify(from) !== JSON.stringify(to)) changes[f] = { from, to };

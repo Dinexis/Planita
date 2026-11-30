@@ -74,8 +74,23 @@ export class InMemoryScheduleRepository implements ScheduleRepository {
     });
   }
 
-  async week(start: string, today: string): Promise<ScheduleWeek> {
-    const end = addDays(start, 6);
+  week(start: string, today: string): Promise<ScheduleWeek> {
+    return this.range(start, addDays(start, 6), today);
+  }
+
+  async lastAssignmentDate(employeeId: string, from: string) {
+    const dates = [...this.rows.values()]
+      .filter((a) => a.employeeId === employeeId && a.date >= from)
+      .map((a) => a.date)
+      .sort();
+    return dates.at(-1) ?? null;
+  }
+
+  async range(
+    start: string,
+    end: string,
+    today: string,
+  ): Promise<ScheduleWeek> {
     const assignments = [...this.rows.values()].filter(
       (a) => a.date >= start && a.date <= end,
     );
@@ -99,6 +114,7 @@ export class InMemoryScheduleRepository implements ScheduleRepository {
           active: e.active,
           isFloater: e.isFloater,
           locationMode: e.locationMode ?? "all_except_blocked",
+          requiresPartner: e.requiresPartner ?? false,
           weeklyTarget: e.weeklyMinutesOverride ?? ct?.weeklyMinutes ?? 0,
           allowedShiftMinutes: ct?.allowedShiftMinutes ?? [],
           maxDailyMinutes: ct?.maxDailyMinutes ?? null,
@@ -138,14 +154,20 @@ export class InMemoryScheduleRepository implements ScheduleRepository {
         toMin(input.start) < toMin(a.end),
     );
     if (clash) return { kind: "overlap" };
+    const { aloneConfirmed, ...row } = input;
     const a: Assignment = {
       id: uuidv7(),
-      ...input,
+      ...row,
       version: 1,
       updatedAt: now(),
     };
     this.rows.set(a.id, a);
-    this.log(a.locationId, "assigned", null, input);
+    this.log(
+      a.locationId,
+      "assigned",
+      null,
+      aloneConfirmed ? { ...row, aloneConfirmed: true } : row,
+    );
     return { kind: "ok", assignment: a };
   }
 

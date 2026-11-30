@@ -160,4 +160,90 @@ describe("AvailabilitySection", () => {
       }),
     );
   });
+  it("warns before a hard absence leaves a colleague alone (040cdd74)", async () => {
+    let posts = 0;
+    const impact = `GET /schedule/alone-impact?employeeId=${E}&from=2026-11-18&to=2026-11-18`;
+    const fetch = mockApi(
+      {
+        [`GET /employees/${E}/availability`]: json(200, {
+          absences: [],
+          rules: [],
+        }),
+        [impact]: json(200, {
+          entries: [
+            {
+              employeeId: "01a1bb3f-0000-7000-8000-000000000042",
+              employeeName: "Ben Brandt",
+              locationId: "01a1bb3f-0000-7000-8000-000000000031",
+              locationName: "Gebäude 21",
+              date: "2026-11-18",
+              start: "08:00",
+              end: "12:00",
+            },
+          ],
+        }),
+        [`POST /employees/${E}/absences`]: (init) => {
+          posts++;
+          return json(201, { ...vacation, ...JSON.parse(String(init.body)) });
+        },
+      },
+      ["availability.manage", "schedule.manage"],
+    );
+    render();
+    await userEvent.click(
+      await screen.findByRole("button", { name: "Abwesenheit hinzufügen" }),
+    );
+    await userEvent.type(screen.getByLabelText("Von"), "2026-11-18");
+    await userEvent.click(screen.getByRole("button", { name: "Speichern" }));
+    const ask = await screen.findByRole("group", {
+      name: "Abwesenheit trotzdem speichern",
+    });
+    expect(ask.textContent).toContain(
+      "Ben Brandt wäre dann allein: Gebäude 21 Mi 18.11. 08:00–12:00",
+    );
+    expect(posts).toBe(0);
+    await userEvent.click(
+      screen.getByRole("button", { name: "Trotzdem speichern" }),
+    );
+    await vi.waitFor(() => expect(posts).toBe(1));
+    // "Wunsch frei" is soft: no check at all
+    fetch.mockClear();
+    await userEvent.click(
+      await screen.findByRole("button", { name: "Abwesenheit hinzufügen" }),
+    );
+    await userEvent.selectOptions(screen.getByLabelText("Art"), "wish_off");
+    await userEvent.type(screen.getByLabelText("Von"), "2026-11-18");
+    await userEvent.click(screen.getByRole("button", { name: "Speichern" }));
+    await vi.waitFor(() => expect(posts).toBe(2));
+    expect(
+      fetch.mock.calls.some(([u]) => String(u).startsWith("/schedule")),
+    ).toBe(false);
+  });
+
+  it("no check without schedule.manage (040cdd74)", async () => {
+    let posts = 0;
+    const fetch = mockApi(
+      {
+        [`GET /employees/${E}/availability`]: json(200, {
+          absences: [],
+          rules: [],
+        }),
+        [`POST /employees/${E}/absences`]: (init) => {
+          posts++;
+          return json(201, { ...vacation, ...JSON.parse(String(init.body)) });
+        },
+      },
+      ["availability.manage"],
+    );
+    render();
+    await userEvent.click(
+      await screen.findByRole("button", { name: "Abwesenheit hinzufügen" }),
+    );
+    await userEvent.type(screen.getByLabelText("Von"), "2026-11-18");
+    await userEvent.click(screen.getByRole("button", { name: "Speichern" }));
+    await vi.waitFor(() => expect(posts).toBe(1));
+    expect(
+      fetch.mock.calls.some(([u]) => String(u).startsWith("/schedule")),
+    ).toBe(false);
+  });
 });

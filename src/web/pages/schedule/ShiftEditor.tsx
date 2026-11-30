@@ -18,7 +18,13 @@ type Request = {
   method: "POST" | "PUT" | "DELETE";
   body?: Record<string, unknown>;
 };
-type Pending = { request: Request; count: number; names: string[] };
+type Pending = {
+  request: Request;
+  count: number;
+  names: string[];
+  /** "X wäre dann allein: …" (040cdd74) */
+  aloneNames: string[];
+};
 
 function errorText(e: unknown) {
   if (e instanceof ApiError) {
@@ -95,8 +101,17 @@ export function ShiftEditor({
       onDone();
     } catch (e) {
       if (e instanceof ApiError && e.code === "has_assignments") {
-        const b = e.body as { count?: number; names?: string[] } | null;
-        setPending({ request, count: b?.count ?? 0, names: b?.names ?? [] });
+        const b = e.body as {
+          count?: number;
+          names?: string[];
+          aloneNames?: string[];
+        } | null;
+        setPending({
+          request,
+          count: b?.count ?? 0,
+          names: b?.names ?? [],
+          aloneNames: b?.aloneNames ?? [],
+        });
       } else {
         setError(errorText(e));
         void queryClient.invalidateQueries({ queryKey: ["schedule-week"] });
@@ -170,6 +185,13 @@ export function ShiftEditor({
           {pending.names.length > 0 && ` (${pending.names.join(", ")})`} –
           entfernen und speichern?
         </span>
+        {pending.aloneNames.length > 0 && (
+          <ul aria-label="Wäre dann allein" className="grid gap-0.5">
+            {pending.aloneNames.map((l) => (
+              <li key={l}>⚠ {l}</li>
+            ))}
+          </ul>
+        )}
         <span className="flex flex-wrap gap-1.5">
           <Button
             size="sm"

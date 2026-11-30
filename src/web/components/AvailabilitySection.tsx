@@ -18,6 +18,7 @@ import {
   AvailabilityRule as RuleSchema,
 } from "#shared/availability.js";
 import { WEEKDAYS, type Weekday } from "#shared/locations.js";
+import { AloneLines, fetchAloneLines } from "@/components/AloneImpact";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -25,6 +26,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Pill } from "@/components/ui/pill";
 import { ApiError, apiFetch } from "@/lib/api";
+import { useCan } from "@/lib/permissions";
 import { cn } from "@/lib/utils";
 
 const SHORT: Record<Weekday, string> = {
@@ -130,7 +132,36 @@ function AbsenceEditor({
   });
   const singleDay = !endDate || endDate === startDate;
 
+  // a hard absence may leave a "nur in Doppelbesetzung" colleague alone (040cdd74)
+  const canPlan = useCan("schedule.manage");
+  const [alone, setAlone] = useState<{
+    lines: string[];
+    values: AbsenceInput;
+  } | null>(null);
+
   const submit = form.handleSubmit(async (values) => {
+    if (canPlan && !isSoft(values.kind)) {
+      try {
+        const lines = await fetchAloneLines({
+          employeeId,
+          from: values.startDate,
+          to: values.endDate,
+          startTime: values.startTime,
+          endTime: values.endTime,
+        });
+        if (lines.length > 0) {
+          setAlone({ lines, values });
+          return;
+        }
+      } catch {
+        // the check is a hint only — saving must still work
+      }
+    }
+    await save(values);
+  });
+
+  async function save(values: AbsenceInput) {
+    setAlone(null);
     try {
       if (entry) {
         await apiFetch(`/absences/${entry.id}`, {
@@ -152,7 +183,7 @@ function AbsenceEditor({
       onError(errorText(e));
       onDone();
     }
-  });
+  }
 
   const p = entry ? `abs-${entry.id}` : "abs-new";
   return (
@@ -258,14 +289,34 @@ function AbsenceEditor({
         />
         <FieldError id={`${p}-note-error`} message={errors.note?.message} />
       </div>
-      <div className="flex gap-2">
-        <Button type="submit" size="sm" disabled={isSubmitting}>
-          {isSubmitting ? "Wird gespeichert …" : "Speichern"}
-        </Button>
-        <Button type="button" size="sm" variant="ghost" onClick={onDone}>
-          Abbrechen
-        </Button>
-      </div>
+      {alone ? (
+        <fieldset
+          aria-label="Abwesenheit trotzdem speichern"
+          className="flex flex-wrap items-center gap-2 rounded-md border border-magenta/40 bg-magenta-100 p-2 text-sm"
+        >
+          <AloneLines lines={alone.lines} />
+          <Button type="button" size="sm" onClick={() => save(alone.values)}>
+            Trotzdem speichern
+          </Button>
+          <Button
+            type="button"
+            size="sm"
+            variant="ghost"
+            onClick={() => setAlone(null)}
+          >
+            Abbrechen
+          </Button>
+        </fieldset>
+      ) : (
+        <div className="flex gap-2">
+          <Button type="submit" size="sm" disabled={isSubmitting}>
+            {isSubmitting ? "Wird gespeichert …" : "Speichern"}
+          </Button>
+          <Button type="button" size="sm" variant="ghost" onClick={onDone}>
+            Abbrechen
+          </Button>
+        </div>
+      )}
     </form>
   );
 }

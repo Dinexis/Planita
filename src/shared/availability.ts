@@ -25,7 +25,7 @@ export const ABSENCE_KIND_LABELS: Record<AbsenceKind, string> = {
 /** "Wunsch frei" is soft (avoid if possible); everything else is hard. */
 export const isSoft = (kind: AbsenceKind) => kind === "wish_off";
 
-const SHORT: Record<Weekday, string> = {
+export const SHORT_WEEKDAY: Record<Weekday, string> = {
   mon: "Mo",
   tue: "Di",
   wed: "Mi",
@@ -267,8 +267,8 @@ export function formatRule(
       if (!idx[i]) continue;
       let j = i;
       while (j + 1 < 7 && idx[j + 1]) j++;
-      const a = SHORT[WEEKDAYS[i] as Weekday];
-      const b = SHORT[WEEKDAYS[j] as Weekday];
+      const a = SHORT_WEEKDAY[WEEKDAYS[i] as Weekday];
+      const b = SHORT_WEEKDAY[WEEKDAYS[j] as Weekday];
       parts.push(j - i >= 2 ? `${a}–${b}` : j === i ? a : `${a}, ${b}`);
       i = j;
     }

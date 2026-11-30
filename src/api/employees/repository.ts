@@ -46,7 +46,8 @@ type Row = Omit<Employee, "updatedAt"> & { updatedAt: string };
 const SELECT = sql`
   select e.id, e.first_name as "firstName", e.last_name as "lastName", e.mobile, e.email,
     e.personnel_no as "personnelNo", e.contract_type_id as "contractTypeId",
-    e.weekly_minutes_override as "weeklyMinutesOverride", e.is_floater as "isFloater", e.location_mode as "locationMode", e.note,
+    e.weekly_minutes_override as "weeklyMinutesOverride", e.is_floater as "isFloater", e.location_mode as "locationMode",
+    e.requires_partner as "requiresPartner", e.note,
     e.active, e.version, e.updated_at as "updatedAt",
     coalesce((select json_agg(q.qualification_id order by q.qualification_id)
       from ${employeeQualifications} q where q.employee_id = e.id), '[]') as "qualificationIds",
@@ -136,9 +137,9 @@ export class DrizzleEmployeeRepository implements EmployeeRepository {
     await this.db.execute(sql`
       with target as (
         insert into ${employees} (id, first_name, last_name, personnel_no, mobile, email, contract_type_id,
-          weekly_minutes_override, is_floater, location_mode, note)
+          weekly_minutes_override, is_floater, location_mode, requires_partner, note)
         values (${id}, ${input.firstName}, ${input.lastName}, ${input.personnelNo}, ${input.mobile}, ${input.email},
-          ${input.contractTypeId}, ${input.weeklyMinutesOverride}::int, ${input.isFloater}, ${input.locationMode}, ${input.note})
+          ${input.contractTypeId}, ${input.weeklyMinutesOverride}::int, ${input.isFloater}, ${input.locationMode}, ${input.requiresPartner}, ${input.note})
         returning id
       ), ${joinCtes(input)}, ${auditCte("created", diffEmployee(null, input), actorId)}
       select id from target`);
@@ -159,7 +160,8 @@ export class DrizzleEmployeeRepository implements EmployeeRepository {
         update ${employees} set first_name = ${input.firstName}, last_name = ${input.lastName},
           personnel_no = ${input.personnelNo}, mobile = ${input.mobile}, email = ${input.email},
           contract_type_id = ${input.contractTypeId}, weekly_minutes_override = ${input.weeklyMinutesOverride}::int,
-          is_floater = ${input.isFloater}, location_mode = ${input.locationMode}, note = ${input.note},
+          is_floater = ${input.isFloater}, location_mode = ${input.locationMode},
+          requires_partner = ${input.requiresPartner}, note = ${input.note},
           version = version + 1, updated_at = now()
         where id = ${id} and version = ${version}
         returning id

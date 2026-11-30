@@ -1,5 +1,6 @@
 import { Button } from "@/components/ui/button";
 import { ApiError } from "@/lib/api";
+import { AloneLines } from "./AloneImpact";
 
 /** Number of assignments from tomorrow on if the API asked for confirmation, else null. */
 export function pendingAssignments(error: unknown): number | null {
@@ -15,7 +16,9 @@ export function RemoveAssignmentsConfirm({
   busy,
   onConfirm,
   onCancel,
+  aloneLines = [],
 }: {
+  aloneLines?: readonly string[];
   count: number;
   busy: boolean;
   onConfirm: () => void;
@@ -28,6 +31,7 @@ export function RemoveAssignmentsConfirm({
     >
       Hat noch {count} {count === 1 ? "Einteilung" : "Einteilungen"} ab morgen –
       entfernen und deaktivieren?
+      <AloneLines lines={aloneLines} />
       <Button
         size="sm"
         variant="destructive"

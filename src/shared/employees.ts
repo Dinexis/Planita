@@ -95,6 +95,8 @@ const EmployeeFields = {
   qualificationIds: uniqueIds,
   systemAccessIds: uniqueIds,
   locationMode: LocationMode.default("all_except_blocked"),
+  /** "nur in Doppelbesetzung" (040cdd74): never alone at a location. */
+  requiresPartner: z.boolean().default(false),
   locations: z
     .array(EmployeeLocation)
     .max(200)
@@ -157,6 +159,7 @@ export const Employee = z.object({
   qualificationIds: z.array(z.uuid()),
   systemAccessIds: z.array(z.uuid()),
   locationMode: LocationMode.optional(),
+  requiresPartner: z.boolean().optional(),
   locations: z.array(EmployeeLocation),
   note: z.string().nullable(),
   active: z.boolean(),

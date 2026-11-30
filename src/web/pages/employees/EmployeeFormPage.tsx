@@ -52,6 +52,7 @@ function toForm(
     qualificationIds: e?.qualificationIds ?? [],
     systemAccessIds: e?.systemAccessIds ?? [],
     locationMode: e?.locationMode ?? "all_except_blocked",
+    requiresPartner: e?.requiresPartner ?? false,
     // one row per ACTIVE location; inactive ones stay untouched on the server
     locations: activeLocations.map((l) => {
       const stored = e?.locations.find((x) => x.locationId === l.id);
@@ -135,6 +136,7 @@ export function EmployeeFormPage() {
   const { id } = useParams();
   const editing = Boolean(id);
   const canManage = useCan("employees.manage");
+  const canPlan = useCan("schedule.manage");
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const contractTypes = useContractTypes();
@@ -174,6 +176,7 @@ export function EmployeeFormPage() {
     contractTypeId,
     locationMode,
     formLocations,
+    requiresPartner,
   ] = useWatch({
     control: form.control,
     name: [
@@ -183,6 +186,7 @@ export function EmployeeFormPage() {
       "contractTypeId",
       "locationMode",
       "locations",
+      "requiresPartner",
     ],
   });
   const [modeReset, setModeReset] = useState(false);
@@ -621,6 +625,27 @@ export function EmployeeFormPage() {
                     </li>
                   ))}
                 </ul>
+              )}
+            </Section>
+
+            <Section title="Regeln">
+              {canPlan ? (
+                <label className="flex items-center gap-2 text-sm">
+                  <input
+                    type="checkbox"
+                    className="size-4 rounded-xs accent-brand-700"
+                    {...form.register("requiresPartner")}
+                  />
+                  Nur in Doppelbesetzung – nie allein am Standort einteilen
+                </label>
+              ) : (
+                // not registered as an input: the stored value is sent unchanged
+                <p className="text-sm">
+                  Nur in Doppelbesetzung: {requiresPartner ? "ja" : "nein"}
+                  <span className="block text-muted-foreground">
+                    Nur mit Schichtplan-Recht änderbar.
+                  </span>
+                </p>
               )}
             </Section>
 

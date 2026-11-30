@@ -1,0 +1,1 @@
+ALTER TABLE "employees" ADD COLUMN "requires_partner" boolean DEFAULT false NOT NULL;

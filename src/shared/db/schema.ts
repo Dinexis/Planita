@@ -276,6 +276,7 @@ export const employees = pgTable(
     isFloater: boolean("is_floater").notNull().default(false),
     // dc6c6578: 'all_except_blocked' (blocks per location) | 'only_selected' (releases per location)
     locationMode: text("location_mode").notNull().default("all_except_blocked"),
+    requiresPartner: boolean("requires_partner").notNull().default(false),
     note: text("note"),
     active: boolean("active").notNull().default(true),
     version: integer("version").notNull().default(1),

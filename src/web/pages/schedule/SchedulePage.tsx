@@ -12,13 +12,18 @@ import {
 } from "#shared/availability.js";
 import type { Weekday } from "#shared/locations.js";
 import {
+  ALONE_NOTE,
   type Assignment,
+  aloneEntries,
+  aloneLine,
   coverageFor,
   coverageText,
   effectiveShifts,
   evaluateCandidate,
   hoursText,
+  isAlone,
   isOutdated,
+  leftAlone,
   type ScheduleLocation,
   ScheduleWeek,
   shiftsAt,
@@ -97,6 +102,7 @@ function notesFor(
       a,
     ).blocks)
       notes.push(`Konflikt: ${c.message}`);
+  if (isAlone(a, week)) notes.push(ALONE_NOTE);
   return notes;
 }
 
@@ -141,6 +147,10 @@ function AssignmentDetail({
   const [confirm, setConfirm] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const name = nameOf(a, week);
+  // "X wäre dann allein" before unassigning (040cdd74)
+  const aloneLines = confirm
+    ? aloneEntries(leftAlone(week, { removedIds: [a.id] }), week).map(aloneLine)
+    : [];
   async function remove() {
     setError(null);
     try {
@@ -189,6 +199,13 @@ function AssignmentDetail({
             Schließen
           </Button>
         </span>
+      )}
+      {confirm && aloneLines.length > 0 && (
+        <ul aria-label="Wäre dann allein" className="grid gap-0.5">
+          {aloneLines.map((l) => (
+            <li key={l}>⚠ {l}</li>
+          ))}
+        </ul>
       )}
       {confirm && (
         <span className="flex flex-wrap items-center gap-1.5">

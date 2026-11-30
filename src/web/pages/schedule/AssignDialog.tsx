@@ -120,7 +120,23 @@ export function AssignDialog({
     ? []
     : rankCandidates(week, shift.location.id, { date: shift.date, start, end });
 
-  async function choose(employeeId: string) {
+  // "nur in Doppelbesetzung" (040cdd74): alone only after an explicit confirm
+  const [aloneAsk, setAloneAsk] = useState<{
+    employeeId: string;
+    name: string;
+  } | null>(null);
+  const nameOf = (employeeId: string) => {
+    const e = week.employees.find((x) => x.id === employeeId);
+    return e ? `${e.lastName}, ${e.firstName}` : "unbekannt";
+  };
+
+  async function choose(employeeId: string, aloneConfirmed = false) {
+    const cand = candidates.find((c) => c.employee.id === employeeId);
+    if (!aloneConfirmed && cand?.warnings.some((w) => w.code === "alone")) {
+      setAloneAsk({ employeeId, name: nameOf(employeeId) });
+      return;
+    }
+    setAloneAsk(null);
     setBusy(true);
     setError(null);
     try {
@@ -134,6 +150,7 @@ export function AssignDialog({
           end,
           shiftStart: anchor.start,
           shiftEnd: anchor.end,
+          ...(aloneConfirmed ? { aloneConfirmed: true } : {}),
         },
         schema: Assignment,
         auth: true,
@@ -142,6 +159,12 @@ export function AssignDialog({
       await queryClient.invalidateQueries({ queryKey: ["schedule-history"] });
       onClose();
     } catch (e) {
+      if (e instanceof ApiError && e.code === "alone_unconfirmed") {
+        // someone else changed the plan meanwhile — ask now
+        setAloneAsk({ employeeId, name: nameOf(employeeId) });
+        void queryClient.invalidateQueries({ queryKey: ["schedule-week"] });
+        return;
+      }
       setError(serverMessage(e));
       void queryClient.invalidateQueries({ queryKey: ["schedule-week"] });
     } finally {
@@ -226,6 +249,24 @@ export function AssignDialog({
           <Alert variant="destructive">
             <AlertDescription>{error}</AlertDescription>
           </Alert>
+        )}
+        {aloneAsk && (
+          <fieldset
+            aria-label="Allein einteilen bestätigen"
+            className="flex flex-wrap items-center gap-2 rounded-md border border-magenta/40 bg-magenta-100 p-2 text-sm"
+          >
+            {aloneAsk.name} wäre allein am Standort (nur in Doppelbesetzung).
+            <Button
+              size="sm"
+              disabled={busy}
+              onClick={() => choose(aloneAsk.employeeId, true)}
+            >
+              Trotzdem allein einteilen
+            </Button>
+            <Button size="sm" variant="ghost" onClick={() => setAloneAsk(null)}>
+              Abbrechen
+            </Button>
+          </fieldset>
         )}
         <ul
           className="grid max-h-[50vh] gap-2 overflow-y-auto"

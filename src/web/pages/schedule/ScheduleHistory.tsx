@@ -33,6 +33,7 @@ type Snap = {
   baseStart?: string | null;
   baseEnd?: string | null;
   people?: number | null;
+  aloneConfirmed?: boolean;
 };
 const SHIFT_LABELS: Record<string, string> = {
   shift_added: "Schicht hinzugefügt",
@@ -130,6 +131,9 @@ export function ScheduleHistory({
                 <span className="font-medium">
                   {SHIFT_LABELS[entry.action] ??
                     (entry.action === "assigned" ? "eingeteilt" : "ausgeteilt")}
+                  {entry.action === "assigned" &&
+                    change?.to?.aloneConfirmed &&
+                    " – trotz Hinweis allein"}
                 </span>
                 {reason && ` (${REASONS[reason] ?? reason})`}
                 {snap &&

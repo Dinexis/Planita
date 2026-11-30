@@ -1,15 +1,21 @@
 import { type Context, Hono } from "hono";
+import { z } from "zod";
 import { addDays, IsoDate, mondayOf } from "#shared/availability.js";
-import { VersionOnly } from "#shared/locations.js";
+import { TimeOfDay, VersionOnly } from "#shared/locations.js";
 import {
+  ALONE_WARNING,
   AssignInput,
   type Assignment,
   affectedAssignments,
+  aloneEntries,
+  aloneLine,
   assignmentWindowOk,
   CopyInput,
   DeactivateBody,
   effectiveShifts,
   evaluateCandidate,
+  isAlone,
+  leftAlone,
   OverrideInput,
   OverrideUpdate,
   planCopy,
@@ -29,6 +35,14 @@ import { parseJson } from "../validation.js";
 import { notFound, UUID } from "./catalogs.js";
 
 export const SCHEDULE_MANAGE = "schedule.manage";
+
+const TimeRangeQuery = z
+  .object({ startTime: TimeOfDay.optional(), endTime: TimeOfDay.optional() })
+  .refine(
+    (v) =>
+      !v.startTime === !v.endTime &&
+      (!v.startTime || v.startTime < (v.endTime as string)),
+  );
 
 const badDate = (c: Context<AppEnv>, field: string) =>
   c.json(
@@ -125,7 +139,22 @@ export function scheduleRoutes(
         400,
       );
     }
-    const result = await repo.assign(input, c.get("auth").userId);
+    // "nur in Doppelbesetzung" (040cdd74): einteilbar only after confirming
+    const alone = isAlone(input, week);
+    if (alone && input.aloneConfirmed !== true) {
+      return c.json(
+        {
+          error: "alone_unconfirmed",
+          reasons: [{ code: "alone", message: ALONE_WARNING }],
+          requestId: c.get("requestId"),
+        },
+        409,
+      );
+    }
+    const result = await repo.assign(
+      { ...input, aloneConfirmed: alone || undefined },
+      c.get("auth").userId,
+    );
     if (result.kind === "overlap") {
       return c.json(
         {
@@ -187,6 +216,60 @@ export function scheduleRoutes(
     return notFound(c);
   });
 
+  /**
+   * Who would be left alone if `employeeId` is absent / removed in [from, to]
+   * (optionally only startTime–endTime). `to=last` = her last assignment (040cdd74).
+   */
+  app.get("/schedule/alone-impact", async (c) => {
+    const employeeId = c.req.query("employeeId") ?? "";
+    if (!UUID.test(employeeId)) return notFound(c);
+    const t = today();
+    const rawFrom = c.req.query("from");
+    const from = rawFrom === undefined ? t : IsoDate.safeParse(rawFrom);
+    if (typeof from !== "string" && !from.success) return badDate(c, "from");
+    const start = typeof from === "string" ? from : from.data;
+    // ISO dates compare as strings; from is clamped to today
+    let clamped = start;
+    if (clamped < t) clamped = t;
+    const rawTo = c.req.query("to");
+    let end: string;
+    if (rawTo === "last") {
+      const last = await repo.lastAssignmentDate(employeeId, clamped);
+      if (!last) return c.json({ entries: [] }, 200);
+      end = last;
+    } else {
+      const to = IsoDate.safeParse(rawTo);
+      if (!to.success) return badDate(c, "to");
+      end = to.data;
+    }
+    if (end < clamped) return c.json({ entries: [] }, 200);
+    if (Date.parse(end) - Date.parse(clamped) > 366 * 86_400_000)
+      return c.json(
+        {
+          error: "validation_failed",
+          issues: [{ field: "to", message: "Höchstens ein Jahr." }],
+          requestId: c.get("requestId"),
+        },
+        400,
+      );
+    const times = TimeRangeQuery.safeParse({
+      startTime: c.req.query("startTime"),
+      endTime: c.req.query("endTime"),
+    });
+    if (!times.success) return badDate(c, "startTime");
+    const range = await repo.range(clamped, end, t);
+    const list = leftAlone(range, {
+      absence: {
+        employeeId,
+        startDate: clamped,
+        endDate: end,
+        startTime: times.data.startTime ?? null,
+        endTime: times.data.endTime ?? null,
+      },
+    });
+    return c.json({ entries: aloneEntries(list, range) }, 200);
+  });
+
   app.get("/schedule/history", async (c) => {
     const locationId = c.req.query("locationId") ?? "";
     if (!UUID.test(locationId)) return notFound(c);
@@ -237,6 +320,10 @@ export function scheduleRoutes(
           error: "has_assignments",
           count: write.remove.length,
           names: names(week, write.remove),
+          aloneNames: aloneEntries(
+            leftAlone(week, { removedIds: write.remove.map((a) => a.id) }),
+            week,
+          ).map(aloneLine),
           requestId: c.get("requestId"),
         },
         409,

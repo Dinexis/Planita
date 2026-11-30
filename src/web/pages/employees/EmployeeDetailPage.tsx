@@ -4,6 +4,7 @@ import { Link, useParams } from "react-router";
 import { z } from "zod";
 import {
   AbsenceKind,
+  addDays,
   formatAbsence,
   formatRule,
 } from "#shared/availability.js";
@@ -20,6 +21,8 @@ import {
   preferenceAt,
 } from "#shared/employees.js";
 import { LocationHistory, WEEKDAYS } from "#shared/locations.js";
+import { useAloneLines } from "@/components/AloneImpact";
+import { todayInBerlin } from "@/lib/time";
 
 const AbsenceSnapshot = z.object({
   kind: AbsenceKind,
@@ -68,6 +71,7 @@ const FIELD_LABELS: Record<string, string> = {
   weeklyMinutesOverride: "Abweichende Wochenstunden",
   isFloater: "Springer",
   locationMode: "Einsatz",
+  requiresPartner: "Nur in Doppelbesetzung",
   note: "Bemerkung",
   qualificationIds: "Qualifikationen",
   systemAccessIds: "Systemzugänge",
@@ -91,6 +95,7 @@ function formatValue(field: string, value: unknown, l: Lookup): string {
     case "weeklyMinutesOverride":
       return formatHours(Number(value));
     case "isFloater":
+    case "requiresPartner":
       return value ? "ja" : "nein";
     case "locationMode":
       return LOCATION_MODE_LABELS[value as LocationMode] ?? String(value);
@@ -261,6 +266,13 @@ export function EmployeeDetailPage() {
       });
     },
   });
+
+  // deactivation removes assignments after today: who would be left alone (040cdd74)
+  const alone = useAloneLines(
+    id && pendingAssignments(toggle.error) !== null
+      ? { employeeId: id, from: addDays(todayInBerlin(), 1), to: "last" }
+      : null,
+  );
 
   if (!canRead) {
     return (
@@ -462,6 +474,17 @@ export function EmployeeDetailPage() {
         </CardContent>
       </Card>
 
+      <Card>
+        <CardHeader>
+          <CardTitle>Regeln</CardTitle>
+        </CardHeader>
+        <CardContent className="text-sm">
+          {e.requiresPartner
+            ? "nur in Doppelbesetzung – nie allein am Standort"
+            : "keine"}
+        </CardContent>
+      </Card>
+
       {canAvailability && <AvailabilitySection employeeId={e.id} />}
 
       {canManage && (
@@ -504,6 +527,7 @@ export function EmployeeDetailPage() {
           </div>
           {pendingAssignments(toggle.error) !== null && (
             <RemoveAssignmentsConfirm
+              aloneLines={alone.data ?? []}
               count={pendingAssignments(toggle.error) as number}
               busy={toggle.isPending}
               onConfirm={() => toggle.mutate({ e: e, removeAssignments: true })}

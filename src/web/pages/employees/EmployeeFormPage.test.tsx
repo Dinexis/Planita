@@ -218,4 +218,58 @@ describe("EmployeeFormPage", () => {
       ],
     });
   });
+  it("Regeln: only with schedule.manage, sent with the profile (040cdd74)", async () => {
+    let body: Record<string, unknown> = {};
+    mockApi(
+      {
+        ...lists,
+        [`GET /employees/${f.ANNA}`]: json(200, f.anna),
+        [`PUT /employees/${f.ANNA}`]: (init) => {
+          body = JSON.parse(String(init.body));
+          return json(200, { ...f.anna, requiresPartner: true, version: 2 });
+        },
+      },
+      ["employees.manage", "schedule.manage"],
+    );
+    renderRoutes(`/mitarbeiter/${f.ANNA}/bearbeiten`, routes);
+    const box = (await screen.findByLabelText(
+      "Nur in Doppelbesetzung – nie allein am Standort einteilen",
+    )) as HTMLInputElement;
+    expect(box.disabled).toBe(false);
+    expect(box.checked).toBe(false);
+    await userEvent.click(box);
+    await userEvent.click(screen.getByRole("button", { name: "Speichern" }));
+    expect(await screen.findByText("Detailseite")).toBeTruthy();
+    expect(body.requiresPartner).toBe(true);
+  });
+
+  it("Regeln: read-only without schedule.manage, value kept on save (040cdd74)", async () => {
+    let body: Record<string, unknown> = {};
+    mockApi({
+      ...lists,
+      [`GET /employees/${f.ANNA}`]: json(200, {
+        ...f.anna,
+        requiresPartner: true,
+      }),
+      [`PUT /employees/${f.ANNA}`]: (init) => {
+        body = JSON.parse(String(init.body));
+        return json(200, { ...f.anna, requiresPartner: true, version: 2 });
+      },
+    });
+    renderRoutes(`/mitarbeiter/${f.ANNA}/bearbeiten`, routes);
+    expect(
+      await screen.findByText("Nur mit Schichtplan-Recht änderbar."),
+    ).toBeTruthy();
+    expect(
+      screen.queryByLabelText(
+        "Nur in Doppelbesetzung – nie allein am Standort einteilen",
+      ),
+    ).toBeNull();
+    await vi.waitFor(() =>
+      expect(screen.getByText(/Nur in Doppelbesetzung: ja/)).toBeTruthy(),
+    );
+    await userEvent.click(screen.getByRole("button", { name: "Speichern" }));
+    expect(await screen.findByText("Detailseite")).toBeTruthy();
+    expect(body.requiresPartner).toBe(true);
+  });
 });

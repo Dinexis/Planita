@@ -69,6 +69,7 @@ export const EmployeeForm = z
     qualificationIds: z.array(z.string()),
     systemAccessIds: z.array(z.string()),
     locationMode: z.enum(["all_except_blocked", "only_selected"]),
+    requiresPartner: z.boolean(),
     locations: z.array(
       z.object({
         locationId: z.string(),

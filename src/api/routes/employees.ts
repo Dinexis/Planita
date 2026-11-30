@@ -19,7 +19,7 @@ import type { ScheduleRepository } from "../schedule/repository.js";
 import type { AppEnv } from "../types.js";
 import { parseJson } from "../validation.js";
 import { EMPLOYEES_MANAGE, notFound, UUID } from "./catalogs.js";
-import { deactivationGate } from "./schedule.js";
+import { deactivationGate, SCHEDULE_MANAGE } from "./schedule.js";
 
 type Deps = {
   employees: EmployeeRepository;
@@ -124,6 +124,11 @@ async function checkReferences(
   return { issues, cleaned };
 }
 
+const canPlan = (c: Context<AppEnv>) =>
+  c.get("auth").permissions.includes(SCHEDULE_MANAGE);
+const forbidden = (c: Context<AppEnv>) =>
+  c.json({ error: "forbidden", requestId: c.get("requestId") }, 403);
+
 /** Mounted behind requireAuth; everything needs `employees.manage` (ADR-010). */
 export function employeeRoutes(deps: Deps) {
   const app = new Hono<AppEnv>();
@@ -145,6 +150,7 @@ export function employeeRoutes(deps: Deps) {
   app.post("/employees", write, async (c) => {
     const parsed = await parseJson(c, EmployeeInput);
     if ("response" in parsed) return parsed.response;
+    if (parsed.data.requiresPartner && !canPlan(c)) return forbidden(c);
     const { issues, cleaned } = await checkReferences(deps, parsed.data, null);
     if (issues.length) return invalid(c, issues);
     return respond(
@@ -169,6 +175,12 @@ export function employeeRoutes(deps: Deps) {
     const before = await deps.employees.get(id);
     if (!before) return notFound(c);
     const { version, ...input } = parsed.data;
+    // "nur in Doppelbesetzung" is a planning rule: schedule.manage only (040cdd74)
+    if (
+      input.requiresPartner !== (before.requiresPartner ?? false) &&
+      !canPlan(c)
+    )
+      return forbidden(c);
     const { issues, cleaned } = await checkReferences(deps, input, before);
     if (issues.length) return invalid(c, issues);
     return respond(

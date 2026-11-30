@@ -85,6 +85,10 @@ export type UndoCopyResult =
 
 export interface ScheduleRepository {
   week(start: string, today: string): Promise<ScheduleWeek>;
+  /** Same shape as `week` for any date range [start, end] (040cdd74). */
+  range(start: string, end: string, today: string): Promise<ScheduleWeek>;
+  /** Date of the employee's last assignment on or after `from`, or null. */
+  lastAssignmentDate(employeeId: string, from: string): Promise<string | null>;
   get(id: string): Promise<Assignment | null>;
   assign(input: AssignInput, actorId: string): Promise<AssignResult>;
   unassign(id: string, version: number, actorId: string): Promise<RemoveResult>;
@@ -182,10 +186,24 @@ const copyCols = (
 export class DrizzleScheduleRepository implements ScheduleRepository {
   constructor(private readonly db: Db) {}
 
-  async week(start: string, today: string): Promise<ScheduleWeek> {
-    const end = addDays(start, 6);
+  week(start: string, today: string): Promise<ScheduleWeek> {
+    return this.range(start, addDays(start, 6), today);
+  }
+
+  async lastAssignmentDate(employeeId: string, from: string) {
+    const r = await this.db.execute<{ d: string | null }>(sql`
+      select max(date)::text as d from ${shiftAssignments}
+      where employee_id = ${employeeId} and date >= ${from}::date`);
+    return r.rows[0]?.d ?? null;
+  }
+
+  async range(
+    start: string,
+    end: string,
+    today: string,
+  ): Promise<ScheduleWeek> {
     const ovs = await this.db.execute<RawOverride>(sql`
-      select ${OV_COLS} from ${shiftOverrides} where date between ${start}::date and ${addDays(start, 6)}::date
+      select ${OV_COLS} from ${shiftOverrides} where date between ${start}::date and ${end}::date
       order by date, start_time nulls last`);
     const [locs, asg] = await Promise.all([
       this.db.execute<{
@@ -206,6 +224,7 @@ export class DrizzleScheduleRepository implements ScheduleRepository {
     const emps = await this.db.execute<ScheduleWeek["employees"][number]>(sql`
       select e.id, e.first_name as "firstName", e.last_name as "lastName", e.active, e.is_floater as "isFloater",
         e.location_mode as "locationMode",
+        e.requires_partner as "requiresPartner",
         coalesce(e.weekly_minutes_override, ct.weekly_minutes) as "weeklyTarget",
         ct.allowed_shift_minutes as "allowedShiftMinutes", ct.max_daily_minutes as "maxDailyMinutes",
         coalesce((select json_agg(json_build_object('locationId', el.location_id, 'trained', el.trained, 'preference', el.preference, 'released', el.released))
@@ -264,7 +283,7 @@ export class DrizzleScheduleRepository implements ScheduleRepository {
         ), a as (
           insert into ${auditEvents} (id, entity_type, entity_id, action, actor_user_id, changes)
           select ${uuidv7()}, ${ENTITY_TYPE}, t."locationId", 'assigned', ${actorId},
-            ${JSON.stringify({ entry: { from: null, to: snapshot(input) } })}::jsonb from t
+            ${JSON.stringify({ entry: { from: null, to: input.aloneConfirmed ? { ...snapshot(input), aloneConfirmed: true } : snapshot(input) } })}::jsonb from t
         )
         select * from t`);
       return {

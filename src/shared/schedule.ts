@@ -5,11 +5,13 @@ import {
   AvailabilityRule,
   absencesOn,
   addDays,
+  formatDate,
   formatRule,
   IsoDate,
   isSoft,
   mondayOf,
   rulesOn,
+  SHORT_WEEKDAY,
   weekdayOf,
 } from "./availability.js";
 import {
@@ -44,7 +46,10 @@ const AssignFields = z.object({
   shiftStart: TimeOfDay,
   shiftEnd: TimeOfDay,
 });
-export const AssignInput = AssignFields.refine((v) => v.start < v.end, {
+export const AssignInput = AssignFields.extend({
+  /** "trotzdem allein einteilen" (040cdd74) — not stored on the row, only in the audit. */
+  aloneConfirmed: z.boolean().optional(),
+}).refine((v) => v.start < v.end, {
   path: ["end"],
   error: "Das Ende muss nach dem Beginn liegen.",
 });
@@ -82,6 +87,7 @@ export const ScheduleEmployee = z.object({
   allowedShiftMinutes: z.array(z.number().int()),
   maxDailyMinutes: z.number().int().nullable(),
   locationMode: LocationMode.optional(),
+  requiresPartner: z.boolean().optional(),
   locations: z.array(EmployeeLocation),
 });
 export type ScheduleEmployee = z.infer<typeof ScheduleEmployee>;
@@ -186,6 +192,7 @@ export const WARNING_CODES = [
   "shift_length",
   "max_daily",
   "over_weekly",
+  "alone",
 ] as const;
 export type Reason = {
   code: (typeof BLOCK_CODES)[number] | (typeof WARNING_CODES)[number];
@@ -705,6 +712,18 @@ export function rankCandidates(
         },
         c,
       );
+      if (
+        isAlone(
+          { employeeId: employee.id, locationId, ...c },
+          {
+            employees: week.employees,
+            assignments: week.assignments,
+            absences: week.absences,
+            rules: week.rules,
+          },
+        )
+      )
+        warnings.push({ code: "alone", message: ALONE_WARNING });
       return {
         employee,
         blocks,
@@ -952,3 +971,146 @@ export function planCopy(p: {
   }
   return { create, alreadyPresent, skipped };
 }
+
+// --- "nur in Doppelbesetzung" (story 040cdd74) -------------------------------------
+export const ALONE_WARNING = "wäre allein am Standort (nur in Doppelbesetzung)";
+export const ALONE_NOTE = "Konflikt: allein am Standort";
+
+export type AloneContext = Pick<
+  ScheduleWeek,
+  "employees" | "assignments" | "absences" | "rules"
+>;
+type AloneTarget = Pick<
+  Assignment,
+  "employeeId" | "locationId" | "date" | "start" | "end"
+> & { id?: string };
+export type AloneAbsence = {
+  employeeId: string;
+  startDate: string;
+  endDate: string;
+  startTime?: string | null;
+  endTime?: string | null;
+};
+export type AloneChange = {
+  removedIds?: readonly string[];
+  absence?: AloneAbsence;
+};
+
+/** A hard absence or an availability rule of the employee overlaps `b`. */
+function unavailable(
+  ctx: Pick<AloneContext, "absences" | "rules">,
+  b: Pick<Assignment, "employeeId" | "date" | "start" | "end">,
+  extra?: AloneAbsence,
+): boolean {
+  const s = toMin(b.start);
+  const e = toMin(b.end);
+  const hits = (a: { startTime?: string | null; endTime?: string | null }) =>
+    !a.startTime ||
+    !a.endTime ||
+    overlaps(s, e, toMin(a.startTime), toMin(a.endTime));
+  const absences = absencesOn(
+    ctx.absences.filter(
+      (x) => x.employeeId === b.employeeId && !isSoft(x.kind),
+    ),
+    b.date,
+  );
+  if (absences.some(hits)) return true;
+  if (
+    extra &&
+    extra.employeeId === b.employeeId &&
+    extra.startDate <= b.date &&
+    b.date <= extra.endDate &&
+    hits(extra)
+  )
+    return true;
+  return rulesOn(
+    ctx.rules.filter((x) => x.employeeId === b.employeeId),
+    b.date,
+  ).some((r) =>
+    overlaps(
+      s,
+      e,
+      r.startTime ? toMin(r.startTime) : 0,
+      r.endTime ? toMin(r.endTime) : 24 * 60,
+    ),
+  );
+}
+
+/**
+ * true if the employee of `a` must not be alone ("nur in Doppelbesetzung") and
+ * no other active, available person at the same location overlaps `a` even
+ * partly. Two rule holders cover each other (PO).
+ */
+export function isAlone(
+  a: AloneTarget,
+  ctx: AloneContext,
+  change: AloneChange = {},
+): boolean {
+  const employee = ctx.employees.find((e) => e.id === a.employeeId);
+  if (!employee?.requiresPartner) return false;
+  const removed = new Set(change.removedIds ?? []);
+  const s = toMin(a.start);
+  const e = toMin(a.end);
+  return !ctx.assignments.some(
+    (b) =>
+      b.id !== a.id &&
+      !removed.has(b.id) &&
+      b.employeeId !== a.employeeId &&
+      b.locationId === a.locationId &&
+      b.date === a.date &&
+      overlaps(s, e, toMin(b.start), toMin(b.end)) &&
+      ctx.employees.some((x) => x.id === b.employeeId && x.active) &&
+      !unavailable(ctx, b, change.absence),
+  );
+}
+
+/** Assignments not alone now that would be alone after `change` (removed ones excluded). */
+export function leftAlone(
+  ctx: AloneContext,
+  change: AloneChange,
+): Assignment[] {
+  const removed = new Set(change.removedIds ?? []);
+  return ctx.assignments
+    .filter(
+      (a) => !removed.has(a.id) && !isAlone(a, ctx) && isAlone(a, ctx, change),
+    )
+    .sort(
+      (a, b) => a.date.localeCompare(b.date) || a.start.localeCompare(b.start),
+    );
+}
+
+export const AloneImpactEntry = z.object({
+  employeeId: z.uuid(),
+  employeeName: z.string(),
+  locationId: z.uuid(),
+  locationName: z.string(),
+  date: z.string(),
+  start: z.string(),
+  end: z.string(),
+});
+export type AloneImpactEntry = z.infer<typeof AloneImpactEntry>;
+export const AloneImpact = z.object({ entries: z.array(AloneImpactEntry) });
+export type AloneImpact = z.infer<typeof AloneImpact>;
+
+export function aloneEntries(
+  list: readonly Assignment[],
+  ctx: Pick<ScheduleWeek, "employees" | "locations">,
+): AloneImpactEntry[] {
+  return list.map((a) => {
+    const e = ctx.employees.find((x) => x.id === a.employeeId);
+    return {
+      employeeId: a.employeeId,
+      employeeName: e ? `${e.firstName} ${e.lastName}` : "unbekannt",
+      locationId: a.locationId,
+      locationName:
+        ctx.locations.find((l) => l.id === a.locationId)?.name ?? "unbekannt",
+      date: a.date,
+      start: a.start,
+      end: a.end,
+    };
+  });
+}
+
+/** "Anna Berg wäre dann allein: Gebäude 21 Mi 18.11. 08:00–12:00" */
+export const aloneLine = (x: AloneImpactEntry) =>
+  `${x.employeeName} wäre dann allein: ${x.locationName} ${SHORT_WEEKDAY[weekdayOf(x.date)]} ${formatDate(x.date, false)} ${x.start}–${x.end}`;
