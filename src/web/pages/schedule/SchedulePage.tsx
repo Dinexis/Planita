@@ -856,8 +856,7 @@ function PublicationStatus({
         </Button>
       )}
       {confirm && (
-        <span
-          role="group"
+        <fieldset
           aria-label="Veröffentlichung zurücknehmen"
           className="flex flex-wrap items-center gap-1.5"
         >
@@ -879,7 +878,7 @@ function PublicationStatus({
           >
             Abbrechen
           </Button>
-        </span>
+        </fieldset>
       )}
       {error && <span className="text-destructive">{error}</span>}
     </div>
