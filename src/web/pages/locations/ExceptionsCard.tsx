@@ -25,9 +25,11 @@ function Row({
   onEdit: (date: string) => void;
 }) {
   const times =
-    o.kind === "cancelled"
-      ? `${o.baseStart}–${o.baseEnd}`
-      : `${o.start}–${o.end}`;
+    o.kind === "closed"
+      ? "ganzer Tag"
+      : o.kind === "cancelled"
+        ? `${o.baseStart}–${o.baseEnd}`
+        : `${o.start}–${o.end}`;
   return (
     <li className="flex flex-wrap items-center gap-x-2 gap-y-1 border-b py-1.5 last:border-b-0">
       <span className="w-20 tabular-nums">{dayText(o.date)}</span>
@@ -47,6 +49,11 @@ function Row({
         </Pill>
       )}
       {o.kind === "cancelled" && <Pill>entfällt</Pill>}
+      {o.kind === "closed" && (
+        <Pill variant="accent">
+          geschlossen{o.reason ? ` · ${o.reason}` : ""}
+        </Pill>
+      )}
       {o.people !== null && <span className="text-ink-2">Soll {o.people}</span>}
       <Button
         size="sm"

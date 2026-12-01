@@ -20,4 +20,6 @@ export const AUDIT_ACTION_LABELS: Record<AuditEntry["action"], string> = {
   shift_deleted: "Schicht gelöscht",
   published: "veröffentlicht",
   unpublished: "Veröffentlichung zurückgenommen",
+  day_closed: "Tag geschlossen",
+  day_reopened: "Tag wieder geöffnet",
 };

@@ -93,7 +93,12 @@ export const ScheduleEmployee = z.object({
 export type ScheduleEmployee = z.infer<typeof ScheduleEmployee>;
 
 // --- Day overrides (Teil 2) ---------------------------------------------------------
-export const OVERRIDE_KINDS = ["added", "changed", "cancelled"] as const;
+export const OVERRIDE_KINDS = [
+  "added",
+  "changed",
+  "cancelled",
+  "closed",
+] as const;
 export const ShiftOverride = z.object({
   id: z.uuid(),
   locationId: z.uuid(),
@@ -104,6 +109,8 @@ export const ShiftOverride = z.object({
   start: z.string().nullable(),
   end: z.string().nullable(),
   people: z.number().int().nullable(),
+  /** reason of a closed day (9ebfc3d5) */
+  reason: z.string().nullable().optional(),
   version: Version,
   updatedAt: z.iso.datetime({ offset: true }),
 });
@@ -414,12 +421,20 @@ export function effectiveShifts(
     | Pick<ScheduleLocation, "staffingWindows">,
   date: string,
   overrides: readonly ShiftOverride[] = [],
-): { shifts: EffectiveShift[]; cancelled: CancelledShift[] } {
+): {
+  shifts: EffectiveShift[];
+  cancelled: CancelledShift[];
+  /** the whole day is closed (9ebfc3d5) — no shifts at all */
+  closed?: ShiftOverride;
+} {
   const day = weekdayOf(date);
   const locId = "id" in location ? location.id : undefined;
-  const mine = overrides.filter(
+  const all = overrides.filter(
     (o) => o.date === date && (locId === undefined || o.locationId === locId),
   );
+  const closed = all.find((o) => o.kind === "closed");
+  if (closed) return { shifts: [], cancelled: [], closed };
+  const mine = all;
   const byBase = (start: string, end: string) =>
     mine.find(
       (o) => o.kind !== "added" && o.baseStart === start && o.baseEnd === end,
@@ -828,6 +843,7 @@ export const COPY_SKIP_REASONS = [
   "inactive",
   "no_shift",
   "full",
+  "closed",
 ] as const;
 export const CopySkip = z.object({
   employeeId: z.uuid(),
@@ -956,11 +972,17 @@ export function planCopy(p: {
         skip("no_shift", "Standort nicht aktiv");
         continue;
       }
-      const shift = effectiveShifts(
-        location,
-        date,
-        target.overrides,
-      ).shifts.find(
+      const day = effectiveShifts(location, date, target.overrides);
+      if (day.closed) {
+        skip(
+          "closed",
+          day.closed.reason
+            ? `Tag geschlossen (${day.closed.reason})`
+            : "Tag geschlossen",
+        );
+        continue;
+      }
+      const shift = day.shifts.find(
         (s) => s.start === cand.shiftStart && s.end === cand.shiftEnd,
       );
       if (!shift || !assignmentWindowOk(location, target.overrides, cand)) {
@@ -1410,4 +1432,53 @@ export function weekendPlanned(
       (d) => effectiveShifts(l, d, week.overrides).shifts.length > 0,
     ),
   );
+}
+
+// --- Tage schließen (9ebfc3d5) -------------------------------------------------------
+export const MAX_CLOSE_DAYS = 31;
+const Range = {
+  from: IsoDate,
+  to: IsoDate,
+  locationIds: z
+    .array(z.uuid())
+    .min(1, "Bitte mindestens einen Standort wählen."),
+};
+const rangeOk = (v: { from: string; to: string }, ctx: z.RefinementCtx) => {
+  if (v.to < v.from)
+    ctx.addIssue({
+      code: "custom",
+      path: ["to"],
+      message: "Das Ende muss nach dem Beginn liegen.",
+    });
+  else if (
+    Math.round((Date.parse(v.to) - Date.parse(v.from)) / 86_400_000) + 1 >
+    MAX_CLOSE_DAYS
+  )
+    ctx.addIssue({
+      code: "custom",
+      path: ["to"],
+      message: `Höchstens ${MAX_CLOSE_DAYS} Tage auf einmal.`,
+    });
+};
+export const CloseDaysInput = z
+  .object({
+    ...Range,
+    reason: z
+      .string()
+      .trim()
+      .max(80, "Höchstens 80 Zeichen.")
+      .nullish()
+      .transform((v) => (v ? v : null)),
+    removeAssignments: z.boolean().optional(),
+  })
+  .superRefine(rangeOk);
+export type CloseDaysInput = z.infer<typeof CloseDaysInput>;
+export const ReopenDaysInput = z.object(Range).superRefine(rangeOk);
+export type ReopenDaysInput = z.infer<typeof ReopenDaysInput>;
+
+/** All dates of [from, to]. */
+export function datesBetween(from: string, to: string): string[] {
+  const out: string[] = [];
+  for (let d = from; d <= to; d = addDays(d, 1)) out.push(d);
+  return out;
 }

@@ -48,6 +48,7 @@ import { todayInBerlin } from "@/lib/time";
 import { cn } from "@/lib/utils";
 import { useWeekView, visibleDays } from "@/lib/week-view";
 import { AssignDialog, type Shift } from "./AssignDialog";
+import { CloseDaysDialog, type CloseMode } from "./CloseDaysDialog";
 import { CopyList } from "./CopyList";
 import { CopyWeekDialog } from "./CopyWeekDialog";
 import { PublishDialog } from "./PublishDialog";
@@ -514,6 +515,7 @@ function DayCell({
   range,
   editableWeek,
   onAssign,
+  onReopen,
 }: {
   location: ScheduleLocation;
   date: string;
@@ -521,13 +523,18 @@ function DayCell({
   range: { from: number; to: number };
   editableWeek: boolean;
   onAssign: (shift: Shift) => void;
+  onReopen: (preset: { date: string; locationId: string }) => void;
 }) {
   const day = weekdayOf(date);
   const past = date < week.today;
   const editable = editableWeek && !past;
   const open = location.openingHours.some((o) => o.weekday === day);
   const [selected, setSelected] = useState<string | null>(null);
-  const { shifts, cancelled } = effectiveShifts(location, date, week.overrides);
+  const { shifts, cancelled, closed } = effectiveShifts(
+    location,
+    date,
+    week.overrides,
+  );
   const hasException = week.overrides.some(
     (o) => o.locationId === location.id && o.date === date,
   );
@@ -576,11 +583,31 @@ function DayCell({
             </span>
           )}
         </h3>
-        {shifts.length === 0 && cancelled.length === 0 && here.length === 0 && (
-          <p className="text-muted-foreground">
-            {open ? "kein Bedarf" : "geschlossen"}
-          </p>
+        {closed && (
+          <span className="flex flex-wrap items-center gap-1 text-caption">
+            <Pill variant="accent">geschlossen</Pill>
+            {closed.reason && <span>{closed.reason}</span>}
+            {editable && (
+              <Button
+                size="sm"
+                variant="ghost"
+                className="h-5 px-1.5 text-brand-700 underline underline-offset-4"
+                onClick={() => onReopen({ date, locationId: location.id })}
+                aria-label={`${dayLabel}: wieder öffnen`}
+              >
+                wieder öffnen
+              </Button>
+            )}
+          </span>
         )}
+        {!closed &&
+          shifts.length === 0 &&
+          cancelled.length === 0 &&
+          here.length === 0 && (
+            <p className="text-muted-foreground">
+              {open ? "kein Bedarf" : "geschlossen"}
+            </p>
+          )}
         {shifts.map((w) => (
           <span
             key={`${w.start}-${w.end}`}
@@ -641,7 +668,7 @@ function DayCell({
             <Pill variant="brand">entfällt seit Veröffentlichung</Pill>
           </span>
         ))}
-        {!past && hasException && (
+        {!past && hasException && !closed && (
           <Link
             to={`/standorte/${location.id}?datum=${date}#ausnahmen`}
             className="text-caption text-brand-700 underline underline-offset-4"
@@ -900,6 +927,10 @@ export function SchedulePage() {
   const [shift, setShift] = useState<Shift | null>(null);
   const [copying, setCopying] = useState(false);
   const [publishing, setPublishing] = useState(false);
+  const [closing, setClosing] = useState<{
+    mode: CloseMode;
+    preset?: { date: string; locationId: string };
+  } | null>(null);
   const [view, setView] = useWeekView();
 
   const query = useQuery({
@@ -961,6 +992,15 @@ export function SchedulePage() {
               onClick={() => setPublishing(true)}
             >
               Veröffentlichen
+            </Button>
+          )}
+          {desktop && week && week.locations.length > 0 && (
+            <Button
+              size="sm"
+              variant="outline"
+              onClick={() => setClosing({ mode: "close" })}
+            >
+              Tage schließen
             </Button>
           )}
           <Button
@@ -1083,6 +1123,7 @@ export function SchedulePage() {
                   )}
                   editableWeek={desktop}
                   onAssign={setShift}
+                  onReopen={(preset) => setClosing({ mode: "reopen", preset })}
                 />
               ))}
             </div>
@@ -1099,6 +1140,14 @@ export function SchedulePage() {
         </Card>
       )}
       {week && <HoursTable week={week} />}
+      {week && closing && (
+        <CloseDaysDialog
+          locations={week.locations}
+          mode={closing.mode}
+          preset={closing.preset}
+          onClose={() => setClosing(null)}
+        />
+      )}
       {publishing && (
         <PublishDialog
           from={thisWeek}

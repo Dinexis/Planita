@@ -11,9 +11,11 @@ import {
   aloneLine,
   assignmentWindowOk,
   buildSnapshot,
+  CloseDaysInput,
   CopyInput,
   changeLines,
   DeactivateBody,
+  datesBetween,
   effectiveShifts,
   evaluateCandidate,
   isAlone,
@@ -25,6 +27,7 @@ import {
   PublishInput,
   planCopy,
   publicationDiff,
+  ReopenDaysInput,
   type ScheduleWeek,
   type ShiftOverride,
   todayInBerlin,
@@ -274,6 +277,86 @@ export function scheduleRoutes(
       },
     });
     return c.json({ entries: aloneEntries(list, range) }, 200);
+  });
+
+  // --- Tage schließen (9ebfc3d5) ------------------------------------------------
+  const isClosed = (week: ScheduleWeek, locationId: string, date: string) =>
+    week.overrides.some(
+      (o) =>
+        o.kind === "closed" && o.locationId === locationId && o.date === date,
+    );
+  const dayClosed = (c: Context<AppEnv>) =>
+    c.json(
+      {
+        error: "day_closed",
+        reasons: [
+          {
+            code: "day_closed",
+            message:
+              "Der Tag ist geschlossen. Einzelne Schichten erst nach dem Wiederöffnen anpassen.",
+          },
+        ],
+        requestId: c.get("requestId"),
+      },
+      409,
+    );
+  const closedRow = (c: Context<AppEnv>) =>
+    c.json(
+      {
+        error: "validation_failed",
+        issues: [
+          {
+            field: "kind",
+            message: "Geschlossene Tage werden über „wieder öffnen“ geöffnet.",
+          },
+        ],
+        requestId: c.get("requestId"),
+      },
+      400,
+    );
+
+  app.post("/schedule/closures", async (c) => {
+    const parsed = await parseJson(c, CloseDaysInput);
+    if ("response" in parsed) return parsed.response;
+    const input = parsed.data;
+    if (input.from < today()) return past(c);
+    const data = await repo.range(input.from, input.to, today());
+    const ids = [...new Set(input.locationIds)];
+    if (ids.some((id) => !data.locations.some((l) => l.id === id)))
+      return notFound(c);
+    const remove = data.assignments.filter((a) => ids.includes(a.locationId));
+    if (remove.length > 0 && !input.removeAssignments) {
+      return c.json(
+        {
+          error: "has_assignments",
+          count: remove.length,
+          names: [...new Set(names(data, remove))],
+          requestId: c.get("requestId"),
+        },
+        409,
+      );
+    }
+    const days = datesBetween(input.from, input.to).flatMap((date) =>
+      ids.map((locationId) => ({ locationId, date })),
+    );
+    const result = await repo.closeDays(
+      { days, reason: input.reason, remove },
+      c.get("auth").userId,
+    );
+    return c.json(result, 201);
+  });
+
+  app.post("/schedule/closures/reopen", async (c) => {
+    const parsed = await parseJson(c, ReopenDaysInput);
+    if ("response" in parsed) return parsed.response;
+    const input = parsed.data;
+    if (input.from < today()) return past(c);
+    const ids = [...new Set(input.locationIds)];
+    const days = datesBetween(input.from, input.to).flatMap((date) =>
+      ids.map((locationId) => ({ locationId, date })),
+    );
+    const reopened = await repo.reopenDays(days, c.get("auth").userId);
+    return c.json({ reopened }, 200);
   });
 
   // --- Veröffentlichen (f06c5243) -------------------------------------------------
@@ -531,6 +614,7 @@ export function scheduleRoutes(
     const week = await repo.week(mondayOf(input.date), today());
     const location = week.locations.find((l) => l.id === input.locationId);
     if (!location) return notFound(c);
+    if (isClosed(week, input.locationId, input.date)) return dayClosed(c);
     if (input.kind === "added") {
       const row = {
         locationId: input.locationId,
@@ -608,7 +692,9 @@ export function scheduleRoutes(
     const cur = await repo.getOverride(id);
     if (!cur) return notFound(c);
     if (cur.date < today()) return past(c);
+    if (cur.kind === "closed") return closedRow(c);
     const week = await repo.week(mondayOf(cur.date), today());
+    if (isClosed(week, cur.locationId, cur.date)) return dayClosed(c);
     const anchorOld =
       cur.kind === "cancelled"
         ? null
@@ -686,7 +772,9 @@ export function scheduleRoutes(
     const cur = await repo.getOverride(id);
     if (!cur) return notFound(c);
     if (cur.date < today()) return past(c);
+    if (cur.kind === "closed") return closedRow(c);
     const week = await repo.week(mondayOf(cur.date), today());
+    if (isClosed(week, cur.locationId, cur.date)) return dayClosed(c);
     // added → delete (assignments go), changed → reset to base (fitting ones re-anchored), cancelled → reset
     const anchorOld =
       cur.kind === "cancelled"

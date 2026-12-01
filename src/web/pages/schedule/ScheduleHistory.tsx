@@ -23,6 +23,7 @@ const REASONS: Record<string, string> = {
   shift_changed: "Schicht geändert",
   week_copied: "Woche übernommen",
   copy_undone: "Übernahme zurückgenommen",
+  day_closed: "Tag geschlossen",
 };
 type Snap = {
   date: string;
@@ -35,6 +36,7 @@ type Snap = {
   people?: number | null;
   aloneConfirmed?: boolean;
   changes?: number;
+  reason?: string | null;
 };
 const SHIFT_LABELS: Record<string, string> = {
   shift_added: "Schicht hinzugefügt",
@@ -127,6 +129,30 @@ export function ScheduleHistory({
               | undefined;
             const snap = change?.to ?? change?.from;
             const reason = reasonOf(entry.changes.reason);
+            if (
+              (entry.action === "day_closed" ||
+                entry.action === "day_reopened") &&
+              snap
+            ) {
+              return (
+                <li key={entry.id}>
+                  <span className="font-medium">
+                    {entry.action === "day_closed"
+                      ? "Tag geschlossen"
+                      : "Tag wieder geöffnet"}
+                  </span>
+                  : {SHORT[weekdayOf(snap.date)]} {formatDate(snap.date, false)}
+                  {entry.action === "day_closed" &&
+                    snap.reason &&
+                    ` (${snap.reason})`}
+                  <span className="text-muted-foreground">
+                    {" "}
+                    – von {entry.actorEmail ?? "unbekannt"} am{" "}
+                    {formatDateTime(entry.occurredAt)}
+                  </span>
+                </li>
+              );
+            }
             if (
               (entry.action === "published" ||
                 entry.action === "unpublished") &&

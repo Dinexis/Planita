@@ -140,6 +140,9 @@ export const AuditAction = z.enum([
   // publication of a week (f06c5243), recorded on every active location
   "published",
   "unpublished",
+  // closed days (9ebfc3d5), recorded on the location
+  "day_closed",
+  "day_reopened",
 ]);
 export type AuditAction = z.infer<typeof AuditAction>;
 

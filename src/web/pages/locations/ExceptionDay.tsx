@@ -1,4 +1,4 @@
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { formatDate, mondayOf, weekdayOf } from "#shared/availability.js";
 import { effectiveShifts, ScheduleWeek } from "#shared/schedule.js";
@@ -44,11 +44,22 @@ export function ExceptionDay({
         Inaktive Standorte haben keine Ausnahmen.
       </p>
     );
-  const { shifts, cancelled } = effectiveShifts(
+  const { shifts, cancelled, closed } = effectiveShifts(
     location,
     date,
     week.data.overrides,
   );
+  if (closed)
+    return (
+      <section aria-label={`Schichten am ${dayLabel}`} className="grid gap-2">
+        <h3 className="font-medium">{dayLabel}</h3>
+        <p>
+          Tag ist geschlossen{closed.reason ? ` (${closed.reason})` : ""}.
+          Einzelne Schichten erst nach dem Wiederöffnen anpassen.
+        </p>
+        <Reopen locationId={locationId} date={date} label={dayLabel} />
+      </section>
+    );
 
   return (
     <section aria-label={`Schichten am ${dayLabel}`} className="grid gap-2">
@@ -125,5 +136,56 @@ export function ExceptionDay({
         </div>
       )}
     </section>
+  );
+}
+
+/** Reopen one closed day of one location (story 9ebfc3d5). */
+function Reopen({
+  locationId,
+  date,
+  label,
+}: {
+  locationId: string;
+  date: string;
+  label: string;
+}) {
+  const queryClient = useQueryClient();
+  const [error, setError] = useState(false);
+  const [busy, setBusy] = useState(false);
+  async function reopen() {
+    setBusy(true);
+    setError(false);
+    try {
+      await apiFetch("/schedule/closures/reopen", {
+        method: "POST",
+        body: { from: date, to: date, locationIds: [locationId] },
+        auth: true,
+      });
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ["schedule-week"] }),
+        queryClient.invalidateQueries({ queryKey: ["overrides", locationId] }),
+        queryClient.invalidateQueries({ queryKey: ["schedule-history"] }),
+      ]);
+    } catch {
+      setError(true);
+    } finally {
+      setBusy(false);
+    }
+  }
+  return (
+    <div className="flex flex-wrap items-center gap-2">
+      <Button
+        size="sm"
+        variant="outline"
+        disabled={busy}
+        onClick={reopen}
+        aria-label={`${label} wieder öffnen`}
+      >
+        Wieder öffnen
+      </Button>
+      {error && (
+        <span className="text-destructive">Öffnen fehlgeschlagen.</span>
+      )}
+    </div>
   );
 }

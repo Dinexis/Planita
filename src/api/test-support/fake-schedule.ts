@@ -147,6 +147,97 @@ export class InMemoryScheduleRepository implements ScheduleRepository {
     return { kind: "ok" };
   }
 
+  async closeDays(w: {
+    days: { locationId: string; date: string }[];
+    reason: string | null;
+    remove: Assignment[];
+  }) {
+    let removed = 0;
+    for (const a of w.remove)
+      if (this.rows.delete(a.id)) {
+        removed++;
+        this.log(a.locationId, "unassigned", a, null, "day_closed");
+      }
+    let closed = 0;
+    for (const d of w.days) {
+      for (const [id, o] of this.overrides)
+        if (
+          o.locationId === d.locationId &&
+          o.date === d.date &&
+          o.kind !== "closed"
+        )
+          this.overrides.delete(id);
+      const cur = [...this.overrides.values()].find(
+        (o) =>
+          o.locationId === d.locationId &&
+          o.date === d.date &&
+          o.kind === "closed",
+      );
+      const row = {
+        id: cur?.id ?? uuidv7(),
+        locationId: d.locationId,
+        date: d.date,
+        kind: "closed" as const,
+        baseStart: null,
+        baseEnd: null,
+        start: null,
+        end: null,
+        people: null,
+        reason: w.reason,
+        version: (cur?.version ?? 0) + 1,
+        updatedAt: now(),
+      };
+      this.overrides.set(row.id, row);
+      closed++;
+      this.audit.push({
+        id: uuidv7(),
+        locationId: d.locationId,
+        action: "day_closed",
+        actorEmail: "anke@example.org",
+        occurredAt: now(),
+        changes: {
+          entry: {
+            from: null,
+            to: { date: d.date, kind: "closed", reason: w.reason },
+          },
+        },
+      });
+    }
+    return { closed, removed };
+  }
+
+  async reopenDays(days: { locationId: string; date: string }[]) {
+    let n = 0;
+    for (const d of days)
+      for (const [id, o] of this.overrides)
+        if (
+          o.locationId === d.locationId &&
+          o.date === d.date &&
+          o.kind === "closed"
+        ) {
+          this.overrides.delete(id);
+          n++;
+          this.audit.push({
+            id: uuidv7(),
+            locationId: d.locationId,
+            action: "day_reopened",
+            actorEmail: "anke@example.org",
+            occurredAt: now(),
+            changes: {
+              entry: {
+                from: {
+                  date: d.date,
+                  kind: "closed",
+                  reason: o.reason ?? null,
+                },
+                to: null,
+              },
+            },
+          });
+        }
+    return n;
+  }
+
   async employeeNames(ids: string[]) {
     return Object.fromEntries(
       ids.flatMap((id) => {

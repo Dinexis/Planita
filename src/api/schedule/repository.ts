@@ -101,6 +101,13 @@ export type UnpublishResult =
   | { kind: "conflict"; current: Publication }
   | { kind: "not_found" };
 
+/** Close location×day pairs (9ebfc3d5). */
+export type CloseWrite = {
+  days: { locationId: string; date: string }[];
+  reason: string | null;
+  remove: Assignment[];
+};
+
 export interface ScheduleRepository {
   week(start: string, today: string): Promise<ScheduleWeek>;
   /** Same shape as `week` for any date range [start, end] (040cdd74). */
@@ -120,6 +127,19 @@ export interface ScheduleRepository {
     locationIds: string[],
     actorId: string,
   ): Promise<UnpublishResult>;
+  /**
+   * ONE statement: drop the days' other overrides and the given assignments
+   * (audited), upsert one 'closed' override per location×day (+ audit).
+   */
+  closeDays(
+    w: CloseWrite,
+    actorId: string,
+  ): Promise<{ closed: number; removed: number }>;
+  /** ONE statement: delete 'closed' overrides of the location×day pairs (+ audit). */
+  reopenDays(
+    days: { locationId: string; date: string }[],
+    actorId: string,
+  ): Promise<number>;
   /** "Vorname Nachname" by id, including inactive employees. */
   employeeNames(ids: string[]): Promise<Record<string, string>>;
   /** Date of the employee's last assignment on or after `from`, or null. */
@@ -167,7 +187,7 @@ type Raw<T> = Omit<T, "updatedAt"> & { updatedAt: string | Date };
 const iso = (v: string | Date) => new Date(v).toISOString();
 const OV_COLS =
   sql.raw(`id, location_id as "locationId", date::text as "date", kind, base_start as "baseStart", base_end as "baseEnd",
-  start_time as "start", end_time as "end", people, version, updated_at as "updatedAt"`);
+  start_time as "start", end_time as "end", people, reason, version, updated_at as "updatedAt"`);
 type RawOverride = Omit<ShiftOverride, "updatedAt"> & {
   updatedAt: string | Date;
 };
@@ -347,6 +367,84 @@ export class DrizzleScheduleRepository implements ScheduleRepository {
     if ((r.rows[0]?.n ?? 0) > 0) return { kind: "ok" };
     const [current] = await this.publications(start, start);
     return current ? { kind: "conflict", current } : { kind: "not_found" };
+  }
+
+  async closeDays(w: CloseWrite, actorId: string) {
+    const days = JSON.stringify(
+      w.days.map((d) => ({
+        id: uuidv7(),
+        audit: uuidv7(),
+        location_id: d.locationId,
+        date: d.date,
+      })),
+    );
+    const pairs = JSON.stringify(
+      w.remove.map((a) => ({ a: a.id, audit: uuidv7() })),
+    );
+    const r = await this.db.execute<{ closed: number; removed: number }>(sql`
+      with x as (
+        select * from jsonb_to_recordset(${days}::jsonb) as x(id uuid, audit uuid, location_id uuid, date date)
+      ), o as (
+        delete from ${shiftOverrides} s using x
+        where s.location_id = x.location_id and s.date = x.date and s.kind <> 'closed'
+        returning s.id
+      ), p as (
+        select (y->>'a')::uuid as assignment_id, (y->>'audit')::uuid as audit_id from jsonb_array_elements(${pairs}::jsonb) y
+      ), d as (
+        delete from ${shiftAssignments} s using p where s.id = p.assignment_id
+        returning p.audit_id, s.location_id, s.employee_id, s.date::text as date, s.start_time, s.end_time, s.shift_start, s.shift_end
+      ), a1 as (
+        insert into ${auditEvents} (id, entity_type, entity_id, action, actor_user_id, changes)
+        select d.audit_id, ${ENTITY_TYPE}::text, d.location_id, 'unassigned', ${actorId}::uuid,
+          jsonb_build_object('entry', jsonb_build_object('from', jsonb_build_object(
+            'date', d.date, 'employeeId', d.employee_id, 'start', d.start_time, 'end', d.end_time,
+            'shiftStart', d.shift_start, 'shiftEnd', d.shift_end), 'to', null),
+            'reason', jsonb_build_object('from', null, 'to', 'day_closed'))
+        from d
+      ), c as (
+        insert into ${shiftOverrides} (id, location_id, date, kind, reason, created_by)
+        select x.id, x.location_id, x.date, 'closed', ${w.reason}::text, ${actorId}::uuid from x
+        on conflict (location_id, date) where kind = 'closed'
+        do update set reason = excluded.reason, version = ${shiftOverrides}.version + 1, updated_at = now()
+        returning location_id
+      ), a2 as (
+        insert into ${auditEvents} (id, entity_type, entity_id, action, actor_user_id, changes)
+        select x.audit, ${ENTITY_TYPE}::text, x.location_id, 'day_closed', ${actorId}::uuid,
+          jsonb_build_object('entry', jsonb_build_object('from', null, 'to',
+            jsonb_build_object('date', x.date::text, 'kind', 'closed', 'reason', ${w.reason}::text)))
+        from x
+      )
+      select (select count(*)::int from c) as closed, (select count(*)::int from d) as removed`);
+    return r.rows[0] ?? { closed: 0, removed: 0 };
+  }
+
+  async reopenDays(
+    days: { locationId: string; date: string }[],
+    actorId: string,
+  ) {
+    const rows = JSON.stringify(
+      days.map((d) => ({
+        audit: uuidv7(),
+        location_id: d.locationId,
+        date: d.date,
+      })),
+    );
+    const r = await this.db.execute<{ n: number }>(sql`
+      with x as (
+        select * from jsonb_to_recordset(${rows}::jsonb) as x(audit uuid, location_id uuid, date date)
+      ), d as (
+        delete from ${shiftOverrides} s using x
+        where s.location_id = x.location_id and s.date = x.date and s.kind = 'closed'
+        returning s.location_id, s.date, s.reason
+      ), a as (
+        insert into ${auditEvents} (id, entity_type, entity_id, action, actor_user_id, changes)
+        select x.audit, ${ENTITY_TYPE}::text, d.location_id, 'day_reopened', ${actorId}::uuid,
+          jsonb_build_object('entry', jsonb_build_object('from',
+            jsonb_build_object('date', d.date::text, 'kind', 'closed', 'reason', d.reason), 'to', null))
+        from d join x on x.location_id = d.location_id and x.date = d.date
+      )
+      select count(*)::int as n from d`);
+    return r.rows[0]?.n ?? 0;
   }
 
   async employeeNames(ids: string[]) {

@@ -198,4 +198,31 @@ describe("ExceptionsCard", () => {
     expect((screen.getByLabelText("Datum") as HTMLInputElement).value).toBe("");
     expect(screen.queryByRole("region")).toBeNull();
   });
+  it("lists a closed day with its reason (9ebfc3d5)", async () => {
+    mockApi(
+      {
+        [LIST]: json(200, {
+          overrides: [
+            {
+              ...cancelled,
+              kind: "closed",
+              baseStart: null,
+              baseEnd: null,
+              date: "2026-12-24",
+              reason: "Weihnachten",
+            },
+          ],
+        }),
+      },
+      ["schedule.manage"],
+    );
+    render();
+    const list = await screen.findByRole("list", {
+      name: "Ausnahmen ab heute",
+    });
+    const row = within(list).getAllByRole("listitem")[0];
+    expect(row?.textContent).toContain("Do 24.12.");
+    expect(row?.textContent).toContain("ganzer Tag");
+    expect(row?.textContent).toContain("geschlossen · Weihnachten");
+  });
 });
