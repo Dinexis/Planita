@@ -147,7 +147,7 @@ export class InMemoryLocationRepository implements LocationRepository {
       (l) => l.id !== exceptId && l.name.toLowerCase() === name.toLowerCase(),
     );
   }
-  private log(
+  log(
     entityId: string,
     action: AuditEntry["action"],
     actorId: string,
@@ -232,6 +232,7 @@ export class InMemoryLocationRepository implements LocationRepository {
 
 export class InMemoryStaffingRepository implements StaffingRepository {
   rows = new Map<string, Staffing>();
+  constructor(private readonly locations?: InMemoryLocationRepository) {}
   async get(locationId: string) {
     return this.rows.get(locationId) ?? EMPTY_STAFFING;
   }
@@ -239,9 +240,13 @@ export class InMemoryStaffingRepository implements StaffingRepository {
     locationId: string,
     windows: StaffingWindow[],
     version: number,
+    actorId = "unknown",
   ): Promise<SaveResult> {
     const current = await this.get(locationId);
     if (current.version !== version) return { kind: "conflict", current };
+    this.locations?.log(locationId, "updated", actorId, {
+      staffing: { from: current.windows, to: windows },
+    });
     const next: Staffing = {
       windows,
       version: version + 1,
@@ -282,7 +287,7 @@ export function makeTestApp(
   const rateLimiter = new InMemoryRateLimiter();
   const mailer = new CapturingMailer();
   const locations = new InMemoryLocationRepository();
-  const staffing = new InMemoryStaffingRepository();
+  const staffing = new InMemoryStaffingRepository(locations);
   const employees = new InMemoryEmployeeRepository(locations);
   const availability = new InMemoryAvailabilityRepository(employees);
   const catalogs = {
@@ -298,6 +303,7 @@ export function makeTestApp(
     employees,
     contractTypes: catalogs.contractTypes,
     availability,
+    qualifications: catalogs.qualifications,
   });
   const app = createApp({
     logger: pino({ level: "silent" }),

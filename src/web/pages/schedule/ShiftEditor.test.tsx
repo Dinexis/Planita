@@ -75,6 +75,7 @@ describe("ShiftEditor", () => {
       end: "19:00",
       people: 1,
       source: "standard",
+      qualifications: [],
     });
     const to = screen.getByLabelText("Bis");
     await userEvent.clear(to);
@@ -120,6 +121,7 @@ describe("ShiftEditor", () => {
       end: "15:00",
       people: 1,
       source: "changed" as const,
+      qualifications: [],
       base: { start: "07:30", end: "19:00" },
       override: changed,
     };
@@ -176,6 +178,7 @@ describe("ShiftEditor", () => {
       end: "21:00",
       people: 2,
       source: "added",
+      qualifications: [],
       override: { ...changed, kind: "added", baseStart: null, baseEnd: null },
     });
     expect(

@@ -8,7 +8,7 @@ import {
   WEEKDAY_LABELS,
   WEEKDAYS,
 } from "#shared/locations.js";
-import { Staffing } from "#shared/staffing.js";
+import { Staffing, type StaffingWindow } from "#shared/staffing.js";
 import { PageShell } from "@/components/PageShell";
 import {
   pendingAssignments,
@@ -21,6 +21,7 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Pill } from "@/components/ui/pill";
 import { ApiError, apiFetch } from "@/lib/api";
 import { AUDIT_ACTION_LABELS } from "@/lib/audit";
+import { useCatalog } from "@/lib/employees";
 import {
   compactWeek,
   dayText,
@@ -36,6 +37,7 @@ const FIELD_LABELS: Record<string, string> = {
   kind: "Art",
   openingHours: "Öffnungszeiten",
   active: "Status",
+  staffing: "Besetzungsbedarf",
 };
 
 function formatValue(field: string, value: unknown): string {
@@ -87,9 +89,10 @@ function History({ id }: { id: string }) {
                 <ul className="mt-1 text-muted-foreground">
                   {Object.entries(entry.changes).map(([field, change]) => (
                     <li key={field}>
-                      {FIELD_LABELS[field] ?? field}:{" "}
-                      {formatValue(field, change.from)} →{" "}
-                      {formatValue(field, change.to)}
+                      {FIELD_LABELS[field] ?? field}
+                      {field === "staffing"
+                        ? " geändert"
+                        : `: ${formatValue(field, change.from)} → ${formatValue(field, change.to)}`}
                     </li>
                   ))}
                 </ul>
@@ -99,6 +102,37 @@ function History({ id }: { id: string }) {
         </ol>
       </CardContent>
     </Card>
+  );
+}
+
+/** "Mo 07:30–19:00 · 2 Personen, davon 2 Kundenbereich" (story 4a6e2b45). */
+function QualificationDemand({
+  windows,
+}: {
+  windows: readonly StaffingWindow[];
+}) {
+  const catalog = useCatalog("qualifications");
+  const withNeeds = windows.filter((w) => (w.qualifications ?? []).length > 0);
+  if (withNeeds.length === 0) return null;
+  const name = (id: string) => {
+    const q = catalog.data?.items.find((x) => x.id === id);
+    return q ? `${q.name}${q.active ? "" : " (deaktiviert)"}` : "Qualifikation";
+  };
+  return (
+    <div className="mt-4 grid gap-1">
+      <span className="font-medium">Qualifikationsbedarf</span>
+      <ul aria-label="Qualifikationsbedarf" className="grid gap-0.5">
+        {withNeeds.map((w) => (
+          <li key={`${w.weekday}-${w.start}-${w.end}`} className="tabular-nums">
+            {WEEKDAY_LABELS[w.weekday]} {w.start}–{w.end} · {w.people}{" "}
+            {w.people === 1 ? "Person" : "Personen"}, davon{" "}
+            {(w.qualifications ?? [])
+              .map((q) => `${q.min} ${name(q.qualificationId)}`)
+              .join(", ")}
+          </li>
+        ))}
+      </ul>
+    </div>
   );
 }
 
@@ -144,6 +178,9 @@ function StaffingCard({ location }: { location: Location }) {
             openingHours={location.openingHours}
             windows={staffing.data.windows}
           />
+        )}
+        {staffing.data && (
+          <QualificationDemand windows={staffing.data.windows} />
         )}
       </CardContent>
     </Card>

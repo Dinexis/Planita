@@ -8,9 +8,11 @@ import {
   availabilityRules,
   contractTypes,
   employeeLocations,
+  employeeQualifications,
   employees,
   locationStaffing,
   locations,
+  qualifications,
   scheduleCopies,
   schedulePublications,
   shiftAssignments,
@@ -490,6 +492,7 @@ export class DrizzleScheduleRepository implements ScheduleRepository {
       select e.id, e.first_name as "firstName", e.last_name as "lastName", e.active, e.is_floater as "isFloater",
         e.location_mode as "locationMode",
         e.requires_partner as "requiresPartner",
+        coalesce((select json_agg(eq.qualification_id) from ${employeeQualifications} eq where eq.employee_id = e.id), '[]') as "qualificationIds",
         coalesce(e.weekly_minutes_override, ct.weekly_minutes) as "weeklyTarget",
         ct.allowed_shift_minutes as "allowedShiftMinutes", ct.max_daily_minutes as "maxDailyMinutes",
         coalesce((select json_agg(json_build_object('locationId', el.location_id, 'trained', el.trained, 'preference', el.preference, 'released', el.released))
@@ -498,7 +501,7 @@ export class DrizzleScheduleRepository implements ScheduleRepository {
       where e.active or e.id::text in (select jsonb_array_elements_text(${JSON.stringify(assignedIds)}::jsonb))
       order by lower(e.last_name), lower(e.first_name)`);
     const ids = JSON.stringify(emps.rows.map((e) => e.id));
-    const [abs, rules] = await Promise.all([
+    const [abs, rules, quals] = await Promise.all([
       this.db.execute<Raw<Absence>>(sql`
         select id, employee_id as "employeeId", kind, start_date::text as "startDate", end_date::text as "endDate",
           start_time as "startTime", end_time as "endTime", note, version, updated_at as "updatedAt"
@@ -508,6 +511,8 @@ export class DrizzleScheduleRepository implements ScheduleRepository {
       this.db.execute<Raw<AvailabilityRule>>(sql`
         select id, employee_id as "employeeId", weekdays, start_time as "startTime", end_time as "endTime", version, updated_at as "updatedAt"
         from ${availabilityRules} where employee_id::text in (select jsonb_array_elements_text(${ids}::jsonb))`),
+      this.db.execute<{ id: string; name: string; active: boolean }>(sql`
+        select id, name, active from ${qualifications} order by lower(name)`),
     ]);
     return {
       start,
@@ -527,6 +532,7 @@ export class DrizzleScheduleRepository implements ScheduleRepository {
       absences: abs.rows.map((a) => ({ ...a, updatedAt: iso(a.updatedAt) })),
       rules: rules.rows.map((r) => ({ ...r, updatedAt: iso(r.updatedAt) })),
       overrides: ovs.rows.map(toOverride),
+      qualifications: quals.rows,
     };
   }
 

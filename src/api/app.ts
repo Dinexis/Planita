@@ -135,7 +135,7 @@ export function createApp({
   app.route("/", referenceRoutes());
   app.use("/locations", authenticated);
   app.use("/locations/*", authenticated);
-  app.route("/", staffingRoutes(locations, staffing));
+  app.route("/", staffingRoutes(locations, staffing, catalogs.qualifications));
   app.route("/", locationRoutes(locations, schedule, today));
   for (const prefix of [
     "/employees",

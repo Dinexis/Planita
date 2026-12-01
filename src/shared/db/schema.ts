@@ -192,6 +192,7 @@ export type StoredStaffingWindow = {
   start: string;
   end: string;
   people: number;
+  qualifications?: { qualificationId: string; min: number }[];
 };
 
 export const locationStaffing = pgTable("location_staffing", {

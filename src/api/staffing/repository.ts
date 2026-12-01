@@ -1,5 +1,6 @@
 import { eq, sql } from "drizzle-orm";
-import { locationStaffing } from "#shared/db/schema.js";
+import { v7 as uuidv7 } from "uuid";
+import { auditEvents, locationStaffing } from "#shared/db/schema.js";
 import type { Staffing, StaffingWindow } from "#shared/staffing.js";
 import type { Db } from "../db/client.js";
 
@@ -13,6 +14,7 @@ export interface StaffingRepository {
     locationId: string,
     windows: StaffingWindow[],
     version: number,
+    actorId: string,
   ): Promise<SaveResult>;
 }
 
@@ -56,21 +58,38 @@ export class DrizzleStaffingRepository implements StaffingRepository {
     locationId: string,
     windows: StaffingWindow[],
     version: number,
+    actorId: string,
   ): Promise<SaveResult> {
     const json = JSON.stringify(windows);
+    // Audit on the location in the same statement (ADR-015, story 4a6e2b45).
+    const audit = (from: ReturnType<typeof sql>) => sql`
+      a as (
+        insert into ${auditEvents} (id, entity_type, entity_id, action, actor_user_id, changes)
+        select ${uuidv7()}::uuid, 'location', ${locationId}::uuid, 'updated', ${actorId}::uuid,
+          jsonb_build_object('staffing', jsonb_build_object('from', ${from}, 'to', ${json}::jsonb))
+        from t
+      )`;
     const result =
       version === 0
         ? await this.db.execute<Row>(sql`
-            insert into ${locationStaffing} (location_id, windows, version)
-            values (${locationId}, ${json}::jsonb, 1)
-            on conflict (location_id) do nothing
-            returning windows, version, updated_at as "updatedAt"
+            with t as (
+              insert into ${locationStaffing} (location_id, windows, version)
+              values (${locationId}, ${json}::jsonb, 1)
+              on conflict (location_id) do nothing
+              returning windows, version, updated_at as "updatedAt"
+            ), ${audit(sql`'[]'::jsonb`)}
+            select * from t
           `)
         : await this.db.execute<Row>(sql`
-            update ${locationStaffing}
-            set windows = ${json}::jsonb, version = version + 1, updated_at = now()
-            where location_id = ${locationId} and version = ${version}
-            returning windows, version, updated_at as "updatedAt"
+            with before as (
+              select windows from ${locationStaffing} where location_id = ${locationId}
+            ), t as (
+              update ${locationStaffing}
+              set windows = ${json}::jsonb, version = version + 1, updated_at = now()
+              where location_id = ${locationId} and version = ${version}
+              returning windows, version, updated_at as "updatedAt"
+            ), ${audit(sql`(select windows from before)`)}
+            select * from t
           `);
     const row = result.rows[0];
     if (row) return { kind: "ok", staffing: toStaffing(row) };

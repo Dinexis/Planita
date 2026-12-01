@@ -1,7 +1,12 @@
 import { zodResolver } from "@hookform/resolvers/zod";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
-import { useFieldArray, useForm, useWatch } from "react-hook-form";
+import {
+  type UseFormReturn,
+  useFieldArray,
+  useForm,
+  useWatch,
+} from "react-hook-form";
 import { Link, useNavigate, useParams } from "react-router";
 import { z } from "zod";
 import {
@@ -25,10 +30,115 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { ApiError, apiFetch } from "@/lib/api";
+import { useCatalog } from "@/lib/employees";
 import { useCan } from "@/lib/permissions";
 
 const FormSchema = z.object({ windows: StaffingWindows });
 type FormValues = z.infer<typeof FormSchema>;
+
+/** "davon mindestens n mit …" per window (story 4a6e2b45). */
+function QualificationNeeds({
+  form,
+  index,
+  label,
+  catalog,
+}: {
+  form: UseFormReturn<FormValues>;
+  index: number;
+  label: string;
+  catalog: { id: string; name: string; active: boolean }[];
+}) {
+  const { fields, append, remove } = useFieldArray({
+    control: form.control,
+    name: `windows.${index}.qualifications` as const,
+  });
+  const errors = form.formState.errors.windows?.[index]?.qualifications;
+  const chosen =
+    useWatch({
+      control: form.control,
+      name: `windows.${index}.qualifications` as const,
+    }) ?? [];
+  return (
+    <div className="grid gap-1 pl-2">
+      {fields.map((f, j) => {
+        const err = errors?.[j];
+        const message = err?.qualificationId?.message ?? err?.min?.message;
+        const current = chosen[j]?.qualificationId;
+        // active ones + an already chosen inactive one (marked)
+        const options = catalog.filter((q) => q.active || q.id === current);
+        const qLabel = `${label}, Qualifikation ${j + 1}`;
+        return (
+          <div key={f.id} className="grid gap-1">
+            <div className="flex flex-wrap items-center gap-2 text-sm">
+              <span className="text-muted-foreground">davon mindestens</span>
+              <label htmlFor={`sw-${index}-q-${j}-min`} className="sr-only">
+                {`${qLabel}, mindestens`}
+              </label>
+              <Input
+                id={`sw-${index}-q-${j}-min`}
+                type="number"
+                min={1}
+                max={MAX_PEOPLE}
+                className="w-20"
+                aria-invalid={message ? true : undefined}
+                {...form.register(
+                  `windows.${index}.qualifications.${j}.min` as const,
+                  { valueAsNumber: true },
+                )}
+              />
+              <span className="text-muted-foreground">mit</span>
+              <label htmlFor={`sw-${index}-q-${j}-id`} className="sr-only">
+                {qLabel}
+              </label>
+              <select
+                id={`sw-${index}-q-${j}-id`}
+                className="h-9 rounded-md border border-input bg-background px-2 text-sm"
+                aria-invalid={message ? true : undefined}
+                {...form.register(
+                  `windows.${index}.qualifications.${j}.qualificationId` as const,
+                )}
+              >
+                <option value="">Bitte wählen …</option>
+                {options.map((q) => (
+                  <option key={q.id} value={q.id}>
+                    {q.name}
+                    {q.active ? "" : " (deaktiviert)"}
+                  </option>
+                ))}
+              </select>
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                onClick={() => remove(j)}
+                aria-label={`${qLabel} entfernen`}
+              >
+                Qualifikation entfernen
+              </Button>
+            </div>
+            {message && (
+              <p role="alert" className="text-sm text-destructive">
+                {message}
+              </p>
+            )}
+          </div>
+        );
+      })}
+      <div>
+        <Button
+          type="button"
+          variant="ghost"
+          size="sm"
+          className="h-7 px-2"
+          onClick={() => append({ qualificationId: "", min: 1 })}
+          aria-label={`${label}: Qualifikation hinzufügen`}
+        >
+          + Qualifikation
+        </Button>
+      </div>
+    </div>
+  );
+}
 
 const hoursText = (openingHours: OpeningHours, day: Weekday) =>
   openingHours
@@ -69,6 +179,7 @@ export function StaffingFormPage() {
     retry: false,
   });
 
+  const catalog = useCatalog("qualifications");
   const form = useForm<FormValues>({
     resolver: zodResolver(FormSchema),
     defaultValues: { windows: [] },
@@ -333,6 +444,12 @@ export function StaffingFormPage() {
                                   {message}
                                 </p>
                               )}
+                              <QualificationNeeds
+                                form={form}
+                                index={index}
+                                label={label}
+                                catalog={catalog.data?.items ?? []}
+                              />
                             </div>
                           );
                         })}

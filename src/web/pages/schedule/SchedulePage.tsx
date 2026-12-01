@@ -26,6 +26,8 @@ import {
   leftAlone,
   type PublicationDiff,
   publicationDiff,
+  qualificationGaps,
+  qualificationGapText,
   type ScheduleLocation,
   ScheduleWeek,
   shiftsAt,
@@ -545,6 +547,19 @@ function DayCell({
   const flagged = here.filter((a) => (notes.get(a.id) ?? []).length > 0);
   const chosen = here.find((a) => a.id === selected);
   const cov = coverageText(coverageFor(location, date, here, week.overrides));
+  // Qualifikationsbedarf (4a6e2b45): minute-exact gaps as text lines
+  const qualGaps = qualificationGaps(
+    location,
+    date,
+    here,
+    week.overrides,
+    week.employees,
+  ).map((g) =>
+    qualificationGapText(
+      g,
+      (week.qualifications ?? []).find((q) => q.id === g.qualificationId),
+    ),
+  );
   const dayLabel = `${SHORT[day]} ${formatDate(date, false)}`;
   const diff = diffOf(week);
   const shiftChanges = (diff?.shifts ?? []).filter(
@@ -721,7 +736,7 @@ function DayCell({
             </ul>
           </div>
         )}
-        {cov.status !== "none" && (
+        {(cov.status !== "none" || qualGaps.length > 0) && (
           <div className="grid gap-0.5">
             {cov.lines.map((line) => (
               <Status
@@ -735,6 +750,11 @@ function DayCell({
                 }
                 className="text-caption"
               >
+                {line}
+              </Status>
+            ))}
+            {qualGaps.map((line) => (
+              <Status key={line} tone="error" className="text-caption">
                 {line}
               </Status>
             ))}

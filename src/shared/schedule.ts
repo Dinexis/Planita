@@ -62,11 +62,15 @@ export const Assignment = AssignFields.extend({
 });
 export type Assignment = z.infer<typeof Assignment>;
 
+const Need = z.object({ qualificationId: z.uuid(), min: z.number().int() });
+export type Need = z.infer<typeof Need>;
 const StaffWindow = z.object({
   weekday: z.string(),
   start: z.string(),
   end: z.string(),
   people: z.number().int(),
+  /** "davon mindestens n mit …" (4a6e2b45) */
+  qualifications: z.array(Need).optional(),
 });
 
 export const ScheduleLocation = z.object({
@@ -88,6 +92,7 @@ export const ScheduleEmployee = z.object({
   maxDailyMinutes: z.number().int().nullable(),
   locationMode: LocationMode.optional(),
   requiresPartner: z.boolean().optional(),
+  qualificationIds: z.array(z.uuid()).optional(),
   locations: z.array(EmployeeLocation),
 });
 export type ScheduleEmployee = z.infer<typeof ScheduleEmployee>;
@@ -218,6 +223,10 @@ export const ScheduleWeek = z.object({
   rules: z.array(AvailabilityRule),
   overrides: z.array(ShiftOverride).default([]),
   publication: Publication.nullable().optional(),
+  /** names of qualifications used by windows or employees, incl. inactive (4a6e2b45) */
+  qualifications: z
+    .array(z.object({ id: z.uuid(), name: z.string(), active: z.boolean() }))
+    .optional(),
 });
 export type ScheduleWeek = z.infer<typeof ScheduleWeek>;
 
@@ -235,6 +244,7 @@ export const WARNING_CODES = [
   "max_daily",
   "over_weekly",
   "alone",
+  "qualification_missing",
 ] as const;
 export type Reason = {
   code: (typeof BLOCK_CODES)[number] | (typeof WARNING_CODES)[number];
@@ -408,6 +418,8 @@ export type EffectiveShift = {
   source: "standard" | "added" | "changed";
   base?: { start: string; end: string };
   override?: ShiftOverride;
+  /** qualification demand (4a6e2b45): from the window, inherited by a changed shift */
+  qualifications: Need[];
 };
 export type CancelledShift = {
   base: { start: string; end: string };
@@ -462,6 +474,7 @@ export function effectiveShifts(
         end: w.end,
         people: w.people,
         source: "standard",
+        qualifications: w.qualifications ?? [],
       });
     else if (o.kind === "changed")
       shifts.push({
@@ -471,6 +484,11 @@ export function effectiveShifts(
         source: "changed",
         base: { start: w.start, end: w.end },
         override: o,
+        // inherited, never more than the shift's people
+        qualifications: (w.qualifications ?? []).map((q) => ({
+          ...q,
+          min: Math.min(q.min, o.people as number),
+        })),
       });
   }
   // a changed override whose base vanished from the demand still applies (PO)
@@ -483,6 +501,7 @@ export function effectiveShifts(
         source: "changed",
         base: { start: o.baseStart as string, end: o.baseEnd as string },
         override: o,
+        qualifications: [],
       });
     }
   }
@@ -493,6 +512,7 @@ export function effectiveShifts(
       people: o.people as number,
       source: "added",
       override: o,
+      qualifications: [],
     });
   }
   const cancelled = mine
@@ -742,11 +762,23 @@ export function rankCandidates(
   week: Pick<
     ScheduleWeek,
     "today" | "employees" | "assignments" | "absences" | "rules" | "locations"
-  >,
+  > &
+    Partial<Pick<ScheduleWeek, "overrides" | "qualifications">>,
   locationId: string,
   c: Candidate,
 ): RankedCandidate[] {
   const names = Object.fromEntries(week.locations.map((l) => [l.id, l.name]));
+  const loc = week.locations.find((l) => l.id === locationId);
+  const gaps = loc
+    ? qualificationGaps(
+        loc,
+        c.date,
+        week.assignments,
+        week.overrides ?? [],
+        week.employees,
+      )
+    : [];
+  const filling = new Set<string>();
   return week.employees
     .filter((e) => e.active)
     .map((employee) => {
@@ -762,6 +794,25 @@ export function rankCandidates(
         },
         c,
       );
+      // Qualifikationsbedarf (4a6e2b45): fills a gap → ranked up, else a hint
+      const overlapping = gaps.filter((g) =>
+        overlaps(toMin(c.start), toMin(c.end), toMin(g.start), toMin(g.end)),
+      );
+      const has = new Set(employee.qualificationIds ?? []);
+      if (overlapping.some((g) => has.has(g.qualificationId)))
+        filling.add(employee.id);
+      for (const qid of new Set(overlapping.map((g) => g.qualificationId))) {
+        if (has.has(qid)) continue;
+        const worst = overlapping
+          .filter((g) => g.qualificationId === qid)
+          .sort((a, b) => a.present - a.required - (b.present - b.required))[0];
+        if (!worst) continue;
+        const q = (week.qualifications ?? []).find((x) => x.id === qid);
+        warnings.push({
+          code: "qualification_missing",
+          message: `${q?.name ?? "Qualifikation"} fehlt noch (${worst.present} von ${worst.required})`,
+        });
+      }
       if (
         isAlone(
           { employeeId: employee.id, locationId, ...c },
@@ -784,13 +835,15 @@ export function rankCandidates(
     .sort((a, b) => {
       const score = (r: RankedCandidate) => [
         r.blocks.length > 0 ? 1 : 0,
+        filling.has(r.employee.id) ? 0 : 1,
         isTrainedAt(r.employee, locationId) ? 0 : 1,
         preferenceAt(r.employee, locationId) === "preferred" ? 0 : 1,
       ];
-      const [a0, a1, a2] = score(a);
-      const [b0, b1, b2] = score(b);
+      const [a0, aq, a1, a2] = score(a);
+      const [b0, bq, b1, b2] = score(b);
       return (
         (a0 as number) - (b0 as number) ||
+        (aq as number) - (bq as number) ||
         (a1 as number) - (b1 as number) ||
         (a2 as number) - (b2 as number) ||
         b.free - a.free ||
@@ -1481,4 +1534,101 @@ export function datesBetween(from: string, to: string): string[] {
   const out: string[] = [];
   for (let d = from; d <= to; d = addDays(d, 1)) out.push(d);
   return out;
+}
+
+// --- Qualifikationsbedarf (4a6e2b45) -------------------------------------------------
+export type QualificationGap = {
+  qualificationId: string;
+  start: string;
+  end: string;
+  required: number;
+  present: number;
+};
+
+/**
+ * Minute-exact qualification gaps of one location and day: per qualification
+ * the summed minimum of the covering shifts vs. assigned people who have it.
+ */
+export function qualificationGaps(
+  location: Pick<ScheduleLocation, "id" | "staffingWindows">,
+  date: string,
+  assignments: readonly Pick<
+    Assignment,
+    "locationId" | "employeeId" | "date" | "start" | "end"
+  >[],
+  overrides: readonly ShiftOverride[],
+  employees: readonly Pick<ScheduleEmployee, "id" | "qualificationIds">[],
+): QualificationGap[] {
+  const shifts = effectiveShifts(location, date, overrides).shifts.filter(
+    (s) => s.qualifications.length > 0,
+  );
+  if (shifts.length === 0) return [];
+  const here = assignments.filter(
+    (a) => a.locationId === location.id && a.date === date,
+  );
+  const quals = new Map(
+    employees.map((e) => [e.id, new Set(e.qualificationIds ?? [])]),
+  );
+  const ids = [
+    ...new Set(
+      shifts.flatMap((s) => s.qualifications.map((q) => q.qualificationId)),
+    ),
+  ];
+  const out: QualificationGap[] = [];
+  for (const q of ids) {
+    const bounds = [
+      ...new Set(
+        [...shifts, ...here].flatMap((r) => [toMin(r.start), toMin(r.end)]),
+      ),
+    ].sort((a, b) => a - b);
+    for (let i = 0; i < bounds.length - 1; i++) {
+      const s = bounds[i] as number;
+      const e = bounds[i + 1] as number;
+      const required = shifts
+        .filter((sh) => toMin(sh.start) <= s && e <= toMin(sh.end))
+        .reduce(
+          (n, sh) =>
+            n +
+            (sh.qualifications.find((x) => x.qualificationId === q)?.min ?? 0),
+          0,
+        );
+      if (required === 0) continue;
+      const present = here.filter(
+        (a) =>
+          toMin(a.start) <= s &&
+          e <= toMin(a.end) &&
+          quals.get(a.employeeId)?.has(q),
+      ).length;
+      if (present >= required) continue;
+      const prev = out.at(-1);
+      if (
+        prev &&
+        prev.qualificationId === q &&
+        toMin(prev.end) === s &&
+        prev.required === required &&
+        prev.present === present
+      )
+        prev.end = fromMin(e);
+      else
+        out.push({
+          qualificationId: q,
+          start: fromMin(s),
+          end: fromMin(e),
+          required,
+          present,
+        });
+    }
+  }
+  return out;
+}
+
+/** "Kundenbereich 08:00–12:00: 1 fehlt" (+ " (deaktiviert)") */
+export function qualificationGapText(
+  gap: QualificationGap,
+  q: { name: string; active: boolean } | undefined,
+): string {
+  const name = q
+    ? `${q.name}${q.active ? "" : " (deaktiviert)"}`
+    : "Qualifikation";
+  return `${name} ${gap.start}–${gap.end}: ${gap.required - gap.present} fehlt`;
 }

@@ -4,6 +4,7 @@ import {
   windowsOutsideOpeningHours,
 } from "#shared/staffing.js";
 import { requirePermission } from "../auth/middleware.js";
+import type { CatalogRepository } from "../catalogs/repository.js";
 import type { LocationRepository } from "../locations/repository.js";
 import type { StaffingRepository } from "../staffing/repository.js";
 import type { AppEnv } from "../types.js";
@@ -16,6 +17,7 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 export function staffingRoutes(
   locations: LocationRepository,
   staffing: StaffingRepository,
+  qualifications?: CatalogRepository,
 ) {
   const app = new Hono<AppEnv>();
   app.use("/locations/:id/staffing", requirePermission(MANAGE));
@@ -54,7 +56,34 @@ export function staffingRoutes(
       );
     }
 
-    const result = await staffing.save(id, windows, version);
+    // Qualifikationsbedarf (4a6e2b45): only known qualifications (inactive ok)
+    if (qualifications) {
+      const known = new Set((await qualifications.list()).map((q) => q.id));
+      const issues = windows.flatMap((w, i) =>
+        (w.qualifications ?? []).flatMap((q, j) =>
+          known.has(q.qualificationId)
+            ? []
+            : [
+                {
+                  field: `windows.${i}.qualifications.${j}.qualificationId`,
+                  message: "Unbekannte Qualifikation.",
+                },
+              ],
+        ),
+      );
+      if (issues.length)
+        return c.json(
+          { error: "invalid_reference", issues, requestId: c.get("requestId") },
+          400,
+        );
+    }
+
+    const result = await staffing.save(
+      id,
+      windows,
+      version,
+      c.get("auth").userId,
+    );
     if (result.kind === "conflict") {
       return c.json(
         {

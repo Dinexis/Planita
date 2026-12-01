@@ -30,6 +30,7 @@ import type {
 } from "../schedule/repository.js";
 import type { InMemoryAvailabilityRepository } from "./fake-availability.js";
 import type {
+  InMemoryCatalogRepository,
   InMemoryContractTypeRepository,
   InMemoryEmployeeRepository,
 } from "./fake-employees.js";
@@ -56,6 +57,7 @@ export class InMemoryScheduleRepository implements ScheduleRepository {
       employees: InMemoryEmployeeRepository;
       contractTypes: InMemoryContractTypeRepository;
       availability: InMemoryAvailabilityRepository;
+      qualifications?: InMemoryCatalogRepository;
     },
   ) {}
 
@@ -284,6 +286,7 @@ export class InMemoryScheduleRepository implements ScheduleRepository {
           isFloater: e.isFloater,
           locationMode: e.locationMode ?? "all_except_blocked",
           requiresPartner: e.requiresPartner ?? false,
+          qualificationIds: e.qualificationIds,
           weeklyTarget: e.weeklyMinutesOverride ?? ct?.weeklyMinutes ?? 0,
           allowedShiftMinutes: ct?.allowedShiftMinutes ?? [],
           maxDailyMinutes: ct?.maxDailyMinutes ?? null,
@@ -306,6 +309,9 @@ export class InMemoryScheduleRepository implements ScheduleRepository {
       ),
       overrides: [...this.overrides.values()].filter(
         (o) => o.date >= start && o.date <= end,
+      ),
+      qualifications: [...(this.deps.qualifications?.rows.values() ?? [])].map(
+        ({ id, name, active }) => ({ id, name, active }),
       ),
     };
   }

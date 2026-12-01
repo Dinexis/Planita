@@ -9,6 +9,17 @@ import {
 export const MAX_PEOPLE = 20;
 export const MAX_WINDOWS_PER_DAY = 30;
 
+/** "davon mindestens n mit Qualifikation X" (story 4a6e2b45). */
+export const QualificationNeed = z.object({
+  qualificationId: z.uuid({ error: "Bitte eine Qualifikation wählen." }),
+  min: z
+    .number({ error: "Bitte eine Zahl angeben." })
+    .int({ error: "Bitte eine ganze Zahl angeben." })
+    .min(1, { error: "Mindestens 1." })
+    .max(MAX_PEOPLE, { error: `Höchstens ${MAX_PEOPLE}.` }),
+});
+export type QualificationNeed = z.infer<typeof QualificationNeed>;
+
 /** One staffing window: how many people are needed on a weekday between start and end (local time, ADR-004). */
 export const StaffingWindow = z
   .object({
@@ -20,10 +31,29 @@ export const StaffingWindow = z
       .int({ error: "Bitte eine ganze Zahl angeben." })
       .min(1, { error: "Mindestens 1 Person." })
       .max(MAX_PEOPLE, { error: `Höchstens ${MAX_PEOPLE} Personen.` }),
+    qualifications: z.array(QualificationNeed).max(20).optional(),
   })
   .refine((w) => w.start < w.end, {
     error: "Das Ende muss nach dem Beginn liegen.",
     path: ["end"],
+  })
+  .superRefine((w, ctx) => {
+    const seen = new Set<string>();
+    (w.qualifications ?? []).forEach((q, i) => {
+      if (q.min > w.people)
+        ctx.addIssue({
+          code: "custom",
+          path: ["qualifications", i, "min"],
+          message: `Höchstens so viele wie Personen (${w.people}).`,
+        });
+      if (seen.has(q.qualificationId))
+        ctx.addIssue({
+          code: "custom",
+          path: ["qualifications", i, "qualificationId"],
+          message: "Jede Qualifikation nur einmal.",
+        });
+      seen.add(q.qualificationId);
+    });
   });
 export type StaffingWindow = z.infer<typeof StaffingWindow>;
 
