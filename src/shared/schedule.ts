@@ -1397,3 +1397,17 @@ export function changeLines(
   ];
   return lines.sort((a, b) => a.key.localeCompare(b.key)).map((l) => l.text);
 }
+
+// --- Arbeitswoche (b9055739) --------------------------------------------------------
+/** Demand, an added/changed shift or an assignment on Sat/Sun at any shown location. */
+export function weekendPlanned(
+  week: Pick<ScheduleWeek, "start" | "locations" | "assignments" | "overrides">,
+): boolean {
+  const weekend = [addDays(week.start, 5), addDays(week.start, 6)];
+  if (week.assignments.some((a) => weekend.includes(a.date))) return true;
+  return week.locations.some((l) =>
+    weekend.some(
+      (d) => effectiveShifts(l, d, week.overrides).shifts.length > 0,
+    ),
+  );
+}

@@ -21,10 +21,12 @@ import { PageShell } from "@/components/PageShell";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
+import { WeekViewToggle } from "@/components/WeekViewToggle";
 import { apiFetch } from "@/lib/api";
 import { useCan } from "@/lib/permissions";
 import { todayInBerlin } from "@/lib/time";
 import { cn } from "@/lib/utils";
+import { useWeekView, visibleDays } from "@/lib/week-view";
 
 const SHORT: Record<Weekday, string> = {
   mon: "Mo",
@@ -71,7 +73,8 @@ export function AvailabilityWeekPage() {
   const requested = IsoDate.safeParse(params.get("woche"));
   const today = todayInBerlin();
   const start = mondayOf(requested.success ? requested.data : today);
-  const days = weekDays(start);
+  const [view, setView] = useWeekView();
+  const days = visibleDays(weekDays(start), view);
 
   const query = useQuery({
     queryKey: ["availability-week", start],
@@ -135,6 +138,7 @@ export function AvailabilityWeekPage() {
           </Button>
         </div>
       </div>
+      <WeekViewToggle value={view} onChange={setView} />
 
       {query.isPending && (
         <p className="text-muted-foreground">Wird geladen …</p>

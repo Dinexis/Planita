@@ -31,6 +31,7 @@ import {
   shiftsAt,
   snapRange,
   toMin,
+  weekendPlanned,
   weekPlan,
 } from "#shared/schedule.js";
 import { PageShell } from "@/components/PageShell";
@@ -39,11 +40,13 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Pill } from "@/components/ui/pill";
 import { Status } from "@/components/ui/status";
+import { WeekViewToggle } from "@/components/WeekViewToggle";
 import { ApiError, apiFetch } from "@/lib/api";
 import { formatDateTime } from "@/lib/locations";
 import { useCan } from "@/lib/permissions";
 import { todayInBerlin } from "@/lib/time";
 import { cn } from "@/lib/utils";
+import { useWeekView, visibleDays } from "@/lib/week-view";
 import { AssignDialog, type Shift } from "./AssignDialog";
 import { CopyList } from "./CopyList";
 import { CopyWeekDialog } from "./CopyWeekDialog";
@@ -897,6 +900,7 @@ export function SchedulePage() {
   const [shift, setShift] = useState<Shift | null>(null);
   const [copying, setCopying] = useState(false);
   const [publishing, setPublishing] = useState(false);
+  const [view, setView] = useWeekView();
 
   const query = useQuery({
     queryKey: ["schedule-week", start],
@@ -924,6 +928,9 @@ export function SchedulePage() {
   const thisWeek = mondayOf(today);
   const jumps = Array.from({ length: 5 }, (_, i) => addDays(thisWeek, 7 * i));
   const week = query.data;
+  // Arbeitswoche: weekend days only when chosen or something is planned there
+  const autoFull = view === "work" && !!week && weekendPlanned(week);
+  const shown = autoFull ? days : visibleDays(days, view);
 
   return (
     <PageShell wide>
@@ -974,6 +981,14 @@ export function SchedulePage() {
             Nächste Woche →
           </Button>
         </div>
+      </div>
+      <div className="flex flex-wrap items-center gap-3">
+        <WeekViewToggle value={view} onChange={setView} />
+        {autoFull && (
+          <p role="status" className="text-sm text-ink-2">
+            Ganze Woche, weil am Wochenende geplant ist.
+          </p>
+        )}
       </div>
       <nav aria-label="Schnellsprung" className="flex flex-wrap gap-2">
         {jumps.map((w) => (
@@ -1046,8 +1061,13 @@ export function SchedulePage() {
                 </Link>
               </p>
             )}
-            <div className="grid gap-2 md:grid-cols-7">
-              {days.map((d) => (
+            <div
+              className={cn(
+                "grid gap-2",
+                shown.length === 7 ? "md:grid-cols-7" : "md:grid-cols-5",
+              )}
+            >
+              {shown.map((d) => (
                 <DayCell
                   key={d}
                   location={location}
@@ -1055,7 +1075,7 @@ export function SchedulePage() {
                   week={week}
                   range={timeRange(
                     location,
-                    days,
+                    shown,
                     week.assignments.filter(
                       (a) => a.locationId === location.id,
                     ),
