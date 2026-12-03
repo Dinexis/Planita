@@ -23,7 +23,7 @@ export const UUID =
 export const notFound = (c: Context<AppEnv>) =>
   c.json({ error: "not_found", requestId: c.get("requestId") }, 404);
 
-function respond<T>(
+export function respond<T>(
   c: Context<AppEnv>,
   result: CatalogResult<T>,
   okStatus: 200 | 201 = 200,
@@ -42,6 +42,11 @@ function respond<T>(
         { error: "contract_type_in_use", current: result.current, requestId },
         409,
       );
+    case "last_active":
+      return c.json(
+        { error: "last_active_kind", current: result.current, requestId },
+        409,
+      );
     case "name_taken":
       return c.json({ error: "name_taken", requestId }, 409);
     case "not_found":
@@ -49,7 +54,7 @@ function respond<T>(
   }
 }
 
-function activation<T>(
+export function activation<T>(
   app: Hono<AppEnv>,
   base: string,
   setActive: (

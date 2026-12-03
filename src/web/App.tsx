@@ -17,6 +17,7 @@ import { NotFoundPage } from "@/pages/NotFoundPage";
 import { SignupPage } from "@/pages/SignupPage";
 import { SchedulePage } from "@/pages/schedule/SchedulePage";
 import { VerifyEmailPage } from "@/pages/VerifyEmailPage";
+import { LocationKindsPage } from "./pages/locations/LocationKindsPage";
 
 const queryClient = new QueryClient({
   defaultOptions: { queries: { retry: 1, refetchOnWindowFocus: false } },
@@ -45,6 +46,14 @@ export function App() {
               element={
                 <RequireAuth>
                   <LocationFormPage />
+                </RequireAuth>
+              }
+            />
+            <Route
+              path="/standorte/arten"
+              element={
+                <RequireAuth>
+                  <LocationKindsPage />
                 </RequireAuth>
               }
             />

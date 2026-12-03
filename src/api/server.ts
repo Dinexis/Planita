@@ -38,6 +38,7 @@ const app = createApp({
   buildInfo,
   checkDatabase: ping,
   locations: new DrizzleLocationRepository(db),
+  locationKinds: DrizzleCatalogRepository.locationKinds(db),
   staffing: new DrizzleStaffingRepository(db),
   employees: new DrizzleEmployeeRepository(db),
   availability: new DrizzleAvailabilityRepository(db),

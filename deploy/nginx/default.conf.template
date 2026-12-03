@@ -45,7 +45,7 @@ server {
   }
 
   # Locations API (pages live under /standorte, so no collision)
-  location ~ ^/locations(/|$) {
+  location ~ ^/(locations|location-kinds)(/|$) {
     proxy_pass $api_upstream;
     include /etc/nginx/api-proxy.conf;
   }

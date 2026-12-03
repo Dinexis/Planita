@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it } from "vitest";
-import { Location } from "#shared/locations.js";
+import { Location, SEEDED_KIND_IDS } from "#shared/locations.js";
 import { Staffing } from "#shared/staffing.js";
 import { signAccessToken } from "../auth/tokens.js";
 import { makeTestApp, TEST_SECRET } from "../test-support/fakes.js";
@@ -16,7 +16,7 @@ const member = () => auth(MEMBER, []);
 
 const G21 = {
   name: "Gebäude 21",
-  kind: "customer_area",
+  kindId: SEEDED_KIND_IDS.customerArea,
   openingHours: ["mon", "tue", "wed", "thu", "fri"].map((weekday) => ({
     weekday,
     start: "07:30",

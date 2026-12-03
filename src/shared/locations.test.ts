@@ -1,5 +1,10 @@
 import { describe, expect, it } from "vitest";
-import { LocationInput, OpeningHours, TimeOfDay } from "./locations.js";
+import {
+  LocationInput,
+  OpeningHours,
+  SEEDED_KIND_IDS,
+  TimeOfDay,
+} from "./locations.js";
 
 const r = (weekday: string, start: string, end: string) => ({
   weekday,
@@ -77,14 +82,14 @@ describe("LocationInput", () => {
   it("trims the name and requires kind", () => {
     const ok = LocationInput.parse({
       name: "  Gebäude 21 ",
-      kind: "customer_area",
+      kindId: SEEDED_KIND_IDS.customerArea,
       openingHours: [],
     });
     expect(ok.name).toBe("Gebäude 21");
     expect(
       LocationInput.safeParse({
         name: " ",
-        kind: "customer_area",
+        kindId: SEEDED_KIND_IDS.customerArea,
         openingHours: [],
       }).success,
     ).toBe(false);

@@ -10,13 +10,15 @@ import {
   auditEvents,
   contractTypes,
   employees,
+  locationKinds,
   qualifications,
   systemAccesses,
 } from "#shared/db/schema.js";
-import type { AuditAction } from "#shared/locations.js";
+import type { AuditAction, AuditEntry } from "#shared/locations.js";
 import {
   type Changes,
   diffFields,
+  historyForType,
   isUniqueViolation,
 } from "../audit/history.js";
 import type { Db } from "../db/client.js";
@@ -26,7 +28,9 @@ export type CatalogResult<T> =
   | { kind: "conflict"; current: T }
   | { kind: "name_taken" }
   | { kind: "not_found" }
-  | { kind: "in_use"; current: T };
+  | { kind: "in_use"; current: T }
+  /** hiding the last active entry of a list that must keep one (location kinds) */
+  | { kind: "last_active"; current: T };
 
 /** Qualifications and system accesses: name only. */
 export interface CatalogRepository {
@@ -44,6 +48,11 @@ export interface CatalogRepository {
     version: number,
     actorId: string,
   ): Promise<CatalogResult<CatalogEntry>>;
+}
+
+/** Location kinds (05fb7b20): a catalog that keeps one active entry and has a history. */
+export interface LocationKindRepository extends CatalogRepository {
+  history(): Promise<AuditEntry[]>;
 }
 
 export interface ContractTypeRepository {
@@ -92,13 +101,29 @@ const audit = (
   select ${uuidv7()}, ${entityType}, ${sql.raw(from)}.id, ${action}, ${actorId}, ${JSON.stringify(changes)}::jsonb
   from ${sql.raw(from)}`;
 
-export class DrizzleCatalogRepository implements CatalogRepository {
+export class DrizzleCatalogRepository implements LocationKindRepository {
   constructor(
     private readonly db: Db,
     private readonly table: PgTable,
     private readonly entityType: string,
     private readonly nameIndex: string,
+    /** at least one entry must stay active (location kinds) */
+    private readonly keepOneActive = false,
   ) {}
+
+  static locationKinds(db: Db) {
+    return new DrizzleCatalogRepository(
+      db,
+      locationKinds,
+      "location_kind",
+      "location_kinds_name_lower_idx",
+      true,
+    );
+  }
+
+  history() {
+    return historyForType(this.db, this.entityType);
+  }
 
   static qualifications(db: Db) {
     return new DrizzleCatalogRepository(
@@ -162,15 +187,35 @@ export class DrizzleCatalogRepository implements CatalogRepository {
     );
   }
 
-  setActive(id: string, active: boolean, version: number, actorId: string) {
-    return this.write(
+  async setActive(
+    id: string,
+    active: boolean,
+    version: number,
+    actorId: string,
+  ): Promise<CatalogResult<CatalogEntry>> {
+    // Guard inside the same statement: hiding needs another active entry.
+    const guard =
+      this.keepOneActive && !active
+        ? sql` and exists (select 1 from ${this.table} o where o.active and o.id <> ${id})`
+        : sql``;
+    const result = await this.write(
       id,
       version,
       active ? "reactivated" : "deactivated",
       sql`active = ${active}`,
       (b) => diffFields(b, { ...b, active }, ["active"]),
       actorId,
+      guard,
     );
+    if (
+      result.kind === "conflict" &&
+      this.keepOneActive &&
+      !active &&
+      result.current.version === version &&
+      result.current.active
+    )
+      return { kind: "last_active", current: result.current };
+    return result;
   }
 
   private async write(
@@ -180,6 +225,7 @@ export class DrizzleCatalogRepository implements CatalogRepository {
     set: ReturnType<typeof sql>,
     diff: (before: CatalogEntry) => Changes,
     actorId: string,
+    guard = sql``,
   ): Promise<CatalogResult<CatalogEntry>> {
     const before = await this.get(id);
     if (!before) return { kind: "not_found" };
@@ -187,7 +233,7 @@ export class DrizzleCatalogRepository implements CatalogRepository {
       const r = await this.db.execute<EntryRow>(sql`
         with changed as (
           update ${this.table} set ${set}, version = version + 1, updated_at = now()
-          where id = ${id} and version = ${version}
+          where id = ${id} and version = ${version}${guard}
           returning ${this.returning}
         ), a as (${audit(this.entityType, "changed", action, diff(before), actorId)})
         select * from changed`);

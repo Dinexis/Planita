@@ -132,12 +132,29 @@ export const rateLimits = pgTable("rate_limits", {
 // entry stay a single statement (ADR-015). Validated by Zod before writing.
 export type StoredTimeRange = { weekday: string; start: string; end: string };
 
+// Location kinds (05fb7b20): a list the planner maintains, like the catalogs.
+export const locationKinds = pgTable(
+  "location_kinds",
+  {
+    id: id(),
+    name: text("name").notNull(),
+    active: boolean("active").notNull().default(true),
+    version: integer("version").notNull().default(1),
+    ...timestamps,
+  },
+  (t) => [
+    uniqueIndex("location_kinds_name_lower_idx").on(sql`lower(${t.name})`),
+  ],
+);
+
 export const locations = pgTable(
   "locations",
   {
     id: id(),
     name: text("name").notNull(),
-    kind: text("kind").notNull(),
+    kindId: uuid("kind_id")
+      .notNull()
+      .references(() => locationKinds.id),
     openingHours: jsonb("opening_hours")
       .$type<StoredTimeRange[]>()
       .notNull()
@@ -146,13 +163,7 @@ export const locations = pgTable(
     version: integer("version").notNull().default(1),
     ...timestamps,
   },
-  (t) => [
-    uniqueIndex("locations_name_lower_idx").on(sql`lower(${t.name})`),
-    check(
-      "locations_kind_check",
-      sql`${t.kind} in ('customer_area', 'reception', 'training_center', 'other')`,
-    ),
-  ],
+  (t) => [uniqueIndex("locations_name_lower_idx").on(sql`lower(${t.name})`)],
 );
 
 // --- Central audit log (ADR-015) — append-only -----------------------------

@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it } from "vitest";
+import { SEEDED_KIND_IDS } from "#shared/locations.js";
 import { makeTestApp } from "../test-support/fakes.js";
 import { bearer, client, PLANNER_ID } from "../test-support/http.js";
 
@@ -24,14 +25,14 @@ beforeEach(async () => {
   g21 = (
     await call("POST", "/locations", {
       name: "Gebäude 21",
-      kind: "customer_area",
+      kindId: SEEDED_KIND_IDS.customerArea,
       openingHours: hours,
     })
   ).body.id;
   g5 = (
     await call("POST", "/locations", {
       name: "Gebäude 5",
-      kind: "reception",
+      kindId: SEEDED_KIND_IDS.reception,
       openingHours: hours,
     })
   ).body.id;

@@ -134,6 +134,13 @@
       "when": 1796275122503,
       "tag": "0018_seed_planning_assistant",
       "breakpoints": true
+    },
+    {
+      "idx": 19,
+      "version": "7",
+      "when": 1796278788798,
+      "tag": "0019_location_kinds",
+      "breakpoints": true
     }
   ]
 }

@@ -48,6 +48,17 @@ function respond(
         { error: "name_taken", requestId: c.get("requestId") },
         409,
       );
+    case "kind_invalid":
+      return c.json(
+        {
+          error: "validation_failed",
+          issues: [
+            { field: "kindId", message: "Diese Art gibt es nicht (mehr)." },
+          ],
+          requestId: c.get("requestId"),
+        },
+        400,
+      );
     case "not_found":
       return notFound(c);
   }

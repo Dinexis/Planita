@@ -2,7 +2,9 @@ import type { LocationInput } from "#shared/locations.js";
 
 export type Changes = Record<string, { from: unknown; to: unknown }>;
 
-type Comparable = Pick<LocationInput, "name" | "kind" | "openingHours"> & {
+/** The kind is compared by id but recorded by its name at that time (05fb7b20). */
+type Comparable = Pick<LocationInput, "name" | "kindId" | "openingHours"> & {
+  kindName: string;
   active?: boolean;
 };
 
@@ -26,14 +28,15 @@ export function diffLocation(
   const changes: Changes = {};
   const b = before ?? {
     name: undefined,
-    kind: undefined,
+    kindId: undefined,
+    kindName: undefined,
     openingHours: undefined,
     active: undefined,
   };
   if (b.name !== after.name)
     changes.name = { from: b.name ?? null, to: after.name };
-  if (b.kind !== after.kind)
-    changes.kind = { from: b.kind ?? null, to: after.kind };
+  if (b.kindId !== after.kindId)
+    changes.kind = { from: b.kindName ?? null, to: after.kindName };
   const fromHours = b.openingHours ? normalizeHours(b.openingHours) : null;
   const toHours = normalizeHours(after.openingHours);
   if (JSON.stringify(fromHours) !== JSON.stringify(toHours)) {

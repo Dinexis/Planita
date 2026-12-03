@@ -37,7 +37,7 @@ export default defineConfig({
       "^/(health|me|reference)(\\?.*)?$": api,
       "^/auth/(signup|verify-email|login|refresh|logout)(\\?.*)?$": api,
       // Pages live under /standorte, the API under /locations — no collision.
-      "^/locations(/.*)?(\\?.*)?$": api,
+      "^/(locations|location-kinds)(/.*)?(\\?.*)?$": api,
       // Pages live under /mitarbeiter; employee API + Auswahllisten in English.
       "^/(employees|contract-types|qualifications|system-accesses|absences|availability-rules|availability|schedule)(/.*)?(\\?.*)?$":
         api,

@@ -8,7 +8,7 @@ import { Button, buttonVariants } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Pill } from "@/components/ui/pill";
 import { apiFetch } from "@/lib/api";
-import { compactWeek, kindLabel } from "@/lib/locations";
+import { compactWeek, kindText } from "@/lib/locations";
 import { useCan } from "@/lib/permissions";
 
 export function LocationListPage() {
@@ -30,9 +30,17 @@ export function LocationListPage() {
       <div className="flex flex-wrap items-center justify-between gap-3">
         <h1 className="font-heading text-h3 font-bold">Standorte</h1>
         {canManage && (
-          <Link to="/standorte/neu" className={buttonVariants()}>
-            Standort anlegen
-          </Link>
+          <div className="flex flex-wrap gap-2">
+            <Link
+              to="/standorte/arten"
+              className={buttonVariants({ variant: "outline" })}
+            >
+              Arten verwalten
+            </Link>
+            <Link to="/standorte/neu" className={buttonVariants()}>
+              Standort anlegen
+            </Link>
+          </div>
         )}
       </div>
 
@@ -84,7 +92,7 @@ export function LocationListPage() {
                     {!location.active && <Pill>deaktiviert</Pill>}
                   </CardTitle>
                   <p className="text-sm text-muted-foreground">
-                    {kindLabel(location.kind)}
+                    {kindText(location)}
                   </p>
                 </CardHeader>
                 <CardContent className="text-sm">

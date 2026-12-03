@@ -21,7 +21,9 @@ const T = "2026-11-08T08:00:00.000Z";
 const location = {
   id: f.G21,
   name: "Gebäude 21",
-  kind: "customer_area" as const,
+  kindId: "01a23a8f-3a53-7e1a-be89-39e1de45ccde",
+  kindName: "Kundenbereich",
+  kindActive: true,
   openingHours: [],
   active: true,
   version: 1,

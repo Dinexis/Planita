@@ -1,6 +1,11 @@
-import { asc, desc, eq, sql } from "drizzle-orm";
+import { desc, eq, sql } from "drizzle-orm";
 import { v7 as uuidv7 } from "uuid";
-import { auditEvents, locations, users } from "#shared/db/schema.js";
+import {
+  auditEvents,
+  locationKinds,
+  locations,
+  users,
+} from "#shared/db/schema.js";
 import type {
   AuditAction,
   AuditEntry,
@@ -16,6 +21,8 @@ export type WriteResult =
   | { kind: "ok"; location: Location }
   | { kind: "conflict"; current: Location }
   | { kind: "name_taken" }
+  /** the chosen location kind does not exist or is hidden (05fb7b20) */
+  | { kind: "kind_invalid" }
   | { kind: "not_found" };
 
 export interface LocationRepository {
@@ -37,21 +44,25 @@ export interface LocationRepository {
   history(id: string): Promise<AuditEntry[]>;
 }
 
-type Row = typeof locations.$inferSelect;
-
-export function toLocation(row: {
+type Row = {
   id: string;
   name: string;
-  kind: string;
+  kindId: string;
+  kindName: string;
+  kindActive: boolean;
   openingHours: unknown;
   active: boolean;
   version: number;
   updatedAt: Date | string;
-}): Location {
+};
+
+export function toLocation(row: Row): Location {
   return {
     id: row.id,
     name: row.name,
-    kind: row.kind as Location["kind"],
+    kindId: row.kindId,
+    kindName: row.kindName,
+    kindActive: row.kindActive,
     openingHours: row.openingHours as Location["openingHours"],
     active: row.active,
     version: row.version,
@@ -73,45 +84,61 @@ function isNameTaken(error: unknown): boolean {
   );
 }
 
-const RETURNING = sql`id, name, kind, opening_hours as "openingHours", active, version, updated_at as "updatedAt"`;
+/** Columns of a location row joined with its kind; `l` is the location source. */
+const COLUMNS = sql`l.id, l.name, l.kind_id as "kindId", k.name as "kindName",
+  k.active as "kindActive", l.opening_hours as "openingHours", l.active,
+  l.version, l.updated_at as "updatedAt"`;
 
 export class DrizzleLocationRepository implements LocationRepository {
   constructor(private readonly db: Db) {}
 
   async list({ includeInactive }: { includeInactive: boolean }) {
-    const rows = await this.db
-      .select()
-      .from(locations)
-      .where(includeInactive ? undefined : eq(locations.active, true))
-      .orderBy(asc(sql`lower(${locations.name})`));
-    return rows.map(toLocation);
+    const r = await this.db.execute<Row>(sql`
+      select ${COLUMNS} from ${locations} l
+      join ${locationKinds} k on k.id = l.kind_id
+      ${includeInactive ? sql`` : sql`where l.active`}
+      order by lower(l.name)`);
+    return r.rows.map(toLocation);
   }
 
   async get(id: string) {
-    const [row] = await this.db
-      .select()
-      .from(locations)
-      .where(eq(locations.id, id));
-    return row ? toLocation(row) : null;
+    const r = await this.db.execute<Row>(sql`
+      select ${COLUMNS} from ${locations} l
+      join ${locationKinds} k on k.id = l.kind_id
+      where l.id = ${id}`);
+    return r.rows[0] ? toLocation(r.rows[0]) : null;
+  }
+
+  /** Name of an existing, active kind — null if unknown or hidden. */
+  private async activeKindName(kindId: string): Promise<string | null> {
+    const r = await this.db.execute<{ name: string }>(sql`
+      select name from ${locationKinds} where id = ${kindId} and active`);
+    return r.rows[0]?.name ?? null;
   }
 
   async create(input: LocationInput, actorId: string): Promise<WriteResult> {
+    const kindName = await this.activeKindName(input.kindId);
+    if (kindName === null) return { kind: "kind_invalid" };
     const id = uuidv7();
     const hours = normalizeHours(input.openingHours);
-    const changes = diffLocation(null, { ...input, openingHours: hours });
+    const changes = diffLocation(null, {
+      ...input,
+      kindName,
+      openingHours: hours,
+    });
     try {
       // One statement: row + audit entry (ADR-015).
       const result = await this.db.execute<Row>(sql`
         with created as (
-          insert into ${locations} (id, name, kind, opening_hours)
-          values (${id}, ${input.name}, ${input.kind}, ${JSON.stringify(hours)}::jsonb)
-          returning ${RETURNING}
+          insert into ${locations} (id, name, kind_id, opening_hours)
+          values (${id}, ${input.name}, ${input.kindId}, ${JSON.stringify(hours)}::jsonb)
+          returning *
         ), audit as (
           insert into ${auditEvents} (id, entity_type, entity_id, action, actor_user_id, changes)
           select ${uuidv7()}, ${ENTITY_TYPE}, created.id, 'created', ${actorId}, ${JSON.stringify(changes)}::jsonb
           from created
         )
-        select * from created
+        select ${COLUMNS} from created l join ${locationKinds} k on k.id = l.kind_id
       `);
       const row = result.rows[0];
       if (!row) throw new Error("insert returned no row");
@@ -130,15 +157,26 @@ export class DrizzleLocationRepository implements LocationRepository {
   ): Promise<WriteResult> {
     const before = await this.get(id);
     if (!before) return { kind: "not_found" };
+    // keeping a hidden kind is fine, a change must go to an active one
+    let kindName = before.kindName;
+    if (input.kindId !== before.kindId) {
+      const name = await this.activeKindName(input.kindId);
+      if (name === null) return { kind: "kind_invalid" };
+      kindName = name;
+    }
     const hours = normalizeHours(input.openingHours);
-    const changes = diffLocation(before, { ...input, openingHours: hours });
+    const changes = diffLocation(before, {
+      ...input,
+      kindName,
+      openingHours: hours,
+    });
     return this.versionedWrite(
       id,
       version,
       "updated",
       changes,
       sql`
-      name = ${input.name}, kind = ${input.kind}, opening_hours = ${JSON.stringify(hours)}::jsonb
+      name = ${input.name}, kind_id = ${input.kindId}, opening_hours = ${JSON.stringify(hours)}::jsonb
     `,
       actorId,
     );
@@ -184,13 +222,13 @@ export class DrizzleLocationRepository implements LocationRepository {
           update ${locations}
           set ${set}, version = version + 1, updated_at = now()
           where id = ${id} and version = ${version}
-          returning ${RETURNING}
+          returning *
         ), audit as (
           insert into ${auditEvents} (id, entity_type, entity_id, action, actor_user_id, changes)
           select ${uuidv7()}, ${ENTITY_TYPE}, changed.id, ${action}, ${actorId ?? null}, ${JSON.stringify(changes)}::jsonb
           from changed
         )
-        select * from changed
+        select ${COLUMNS} from changed l join ${locationKinds} k on k.id = l.kind_id
       `);
       const row = result.rows[0];
       if (row) return { kind: "ok", location: toLocation(row) };

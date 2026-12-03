@@ -67,18 +67,19 @@ export const OpeningHours = z.array(TimeRange).superRefine((ranges, ctx) => {
 });
 export type OpeningHours = z.infer<typeof OpeningHours>;
 
-export const LOCATION_KINDS = [
-  "customer_area",
-  "reception",
-  "training_center",
-  "other",
-] as const;
-export const LocationKind = z.enum(LOCATION_KINDS, {
-  error: "Bitte eine Art auswählen.",
-});
-export type LocationKind = z.infer<typeof LocationKind>;
+/** Seeded location kinds (migration 0019, story 05fb7b20) — ordinary entries afterwards. */
+export const SEEDED_KIND_IDS = {
+  customerArea: "01a23a8f-3a53-7e1a-be89-39e1de45ccde",
+  reception: "01a23a8f-3a56-7db2-bbfe-c4b3c05edcb0",
+  trainingCenter: "01a23a8f-3a56-7395-ad95-1b645d5925ce",
+  other: "01a23a8f-3a56-79e1-9a12-b232f9391527",
+} as const;
 
-export const LOCATION_KIND_LABELS: Record<LocationKind, string> = {
+/**
+ * Keys of the former fixed kinds, as stored in location history entries
+ * written before 05fb7b20. Newer entries store the kind's name directly.
+ */
+export const LEGACY_KIND_LABELS: Record<string, string> = {
   customer_area: "Kundenbereich",
   reception: "Empfang",
   training_center: "Schulungszentrum",
@@ -91,7 +92,7 @@ export const LocationInput = z.object({
     .trim()
     .min(1, { error: "Bitte einen Namen angeben." })
     .max(80, { error: "Höchstens 80 Zeichen." }),
-  kind: LocationKind,
+  kindId: z.uuid({ error: "Bitte eine Art auswählen." }),
   openingHours: OpeningHours,
 });
 export type LocationInput = z.infer<typeof LocationInput>;
@@ -106,7 +107,9 @@ export const VersionOnly = z.object({ version: Version });
 export const Location = z.object({
   id: z.uuid(),
   name: z.string(),
-  kind: LocationKind,
+  kindId: z.uuid(),
+  kindName: z.string(),
+  kindActive: z.boolean(),
   openingHours: OpeningHours,
   active: z.boolean(),
   version: Version,
@@ -148,6 +151,8 @@ export type AuditAction = z.infer<typeof AuditAction>;
 
 export const AuditEntry = z.object({
   id: z.uuid(),
+  /** set where one list covers several entities (location kinds, 05fb7b20) */
+  entityId: z.uuid().optional(),
   action: AuditAction,
   actorEmail: z.string().nullable(),
   occurredAt: z.iso.datetime({ offset: true }),
@@ -164,3 +169,10 @@ export const VersionConflict = z.object({
   error: z.literal("version_conflict"),
   current: Location,
 });
+
+// --- Location kinds (05fb7b20): same shape as the employee catalogs ---------
+export {
+  CatalogEntry as LocationKind,
+  CatalogList as LocationKindList,
+} from "./catalogs.js";
+export const LocationKindHistory = z.object({ entries: z.array(AuditEntry) });

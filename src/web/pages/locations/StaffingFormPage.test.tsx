@@ -11,7 +11,9 @@ const ID = "01a1b4ea-7b22-7679-af8a-a22acdbb9201";
 const location = {
   id: ID,
   name: "Gebäude 21",
-  kind: "customer_area",
+  kindId: "01a23a8f-3a53-7e1a-be89-39e1de45ccde",
+  kindName: "Kundenbereich",
+  kindActive: true,
   openingHours: [{ weekday: "mon", start: "07:30", end: "19:00" }],
   active: true,
   version: 1,

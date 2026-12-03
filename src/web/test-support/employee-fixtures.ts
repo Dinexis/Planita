@@ -40,7 +40,9 @@ export const locations = {
     {
       id: G21,
       name: "Gebäude 21",
-      kind: "customer_area",
+      kindId: "01a23a8f-3a53-7e1a-be89-39e1de45ccde",
+      kindName: "Kundenbereich",
+      kindActive: true,
       openingHours: hours,
       active: true,
       version: 1,
@@ -49,7 +51,9 @@ export const locations = {
     {
       id: G5,
       name: "Gebäude 5",
-      kind: "reception",
+      kindId: "01a23a8f-3a56-7db2-bbfe-c4b3c05edcb0",
+      kindName: "Empfang",
+      kindActive: true,
       openingHours: hours,
       active: true,
       version: 1,

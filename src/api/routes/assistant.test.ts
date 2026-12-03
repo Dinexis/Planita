@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it } from "vitest";
+import { SEEDED_KIND_IDS } from "#shared/locations.js";
 import { makeTestApp } from "../test-support/fakes.js";
 import { assistantAuth, client } from "../test-support/http.js";
 
@@ -25,7 +26,7 @@ beforeEach(async () => {
   loc = (
     await call("POST", "/locations", {
       name: "Gebäude 21",
-      kind: "customer_area",
+      kindId: SEEDED_KIND_IDS.customerArea,
       openingHours: hours,
     })
   ).body.id;
@@ -147,6 +148,10 @@ describe("Planungsassistenz may not", () => {
     ["POST", () => "/system-accesses"],
     ["PUT", () => `/system-accesses/${ID}`],
     ["POST", () => `/system-accesses/${ID}/reactivate`],
+    ["POST", () => "/location-kinds"],
+    ["PUT", () => `/location-kinds/${ID}`],
+    ["POST", () => `/location-kinds/${ID}/deactivate`],
+    ["GET", () => "/location-kinds/history"],
   ];
   it.each(forbidden)("%s %#", async (method, path) => {
     expect(

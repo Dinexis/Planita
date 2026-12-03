@@ -1,5 +1,10 @@
 import { beforeEach, describe, expect, it } from "vitest";
-import { Location, LocationHistory, LocationList } from "#shared/locations.js";
+import {
+  Location,
+  LocationHistory,
+  LocationList,
+  SEEDED_KIND_IDS,
+} from "#shared/locations.js";
 import { signAccessToken } from "../auth/tokens.js";
 import { makeTestApp, TEST_SECRET } from "../test-support/fakes.js";
 
@@ -25,7 +30,7 @@ const json = async (
 
 const G21 = {
   name: "Gebäude 21",
-  kind: "customer_area",
+  kindId: SEEDED_KIND_IDS.customerArea,
   openingHours: ["mon", "tue", "wed", "thu", "fri"].map((weekday) => ({
     weekday,
     start: "07:30",
@@ -130,7 +135,7 @@ describe("create", () => {
     expect(res.status).toBe(201);
     expect(body).toMatchObject({
       name: "Gebäude 21",
-      kind: "customer_area",
+      kindId: SEEDED_KIND_IDS.customerArea,
       active: true,
       version: 1,
     });
@@ -277,7 +282,11 @@ describe("history", () => {
     const p = await planner();
     await ctx.app.request(
       `/locations/${id}`,
-      await json(p, "PUT", { ...G21, kind: "reception", version: 1 }),
+      await json(p, "PUT", {
+        ...G21,
+        kindId: SEEDED_KIND_IDS.reception,
+        version: 1,
+      }),
     );
     await ctx.app.request(
       `/locations/${id}/deactivate`,
@@ -298,8 +307,94 @@ describe("history", () => {
       "created",
     ]);
     expect(entries[2]?.changes).toEqual({
-      kind: { from: "customer_area", to: "reception" },
+      kind: { from: "Kundenbereich", to: "Empfang" },
     });
     expect(entries.every((e) => e.actorEmail?.startsWith(PLANNER))).toBe(true);
+  });
+});
+
+describe("location kinds on locations (05fb7b20)", () => {
+  const hide = (id: string) => {
+    const k = ctx.locationKinds.rows.get(id);
+    if (k) ctx.locationKinds.rows.set(id, { ...k, active: false });
+  };
+
+  it("returns the kind's name and state", async () => {
+    const { body } = await create();
+    expect(body).toMatchObject({
+      kindId: SEEDED_KIND_IDS.customerArea,
+      kindName: "Kundenbereich",
+      kindActive: true,
+    });
+  });
+
+  it("rejects an unknown or hidden kind for a new location", async () => {
+    const unknown = await create({
+      ...G21,
+      kindId: "01a1b4ea-7b22-7679-af8a-a22acdbb9999",
+    });
+    expect(unknown.res.status).toBe(400);
+    expect(unknown.body).toMatchObject({
+      issues: [{ field: "kindId" }],
+    });
+    hide(SEEDED_KIND_IDS.reception);
+    const hidden = await create({
+      ...G21,
+      kindId: SEEDED_KIND_IDS.reception,
+    });
+    expect(hidden.res.status).toBe(400);
+  });
+
+  it("keeps a hidden kind on edit, but a change must go to an active one", async () => {
+    const { body } = await create();
+    const id = (body as Location).id;
+    hide(SEEDED_KIND_IDS.customerArea);
+    const p = await planner();
+    const kept = await ctx.app.request(
+      `/locations/${id}`,
+      await json(p, "PUT", { ...G21, name: "Gebäude 21a", version: 1 }),
+    );
+    expect(kept.status).toBe(200);
+    expect(await kept.json()).toMatchObject({
+      kindName: "Kundenbereich",
+      kindActive: false,
+    });
+    hide(SEEDED_KIND_IDS.reception);
+    const changed = await ctx.app.request(
+      `/locations/${id}`,
+      await json(p, "PUT", {
+        ...G21,
+        kindId: SEEDED_KIND_IDS.reception,
+        version: 2,
+      }),
+    );
+    expect(changed.status).toBe(400);
+  });
+
+  it("a renamed kind shows the new name, old history keeps the old one", async () => {
+    const { body } = await create();
+    const id = (body as Location).id;
+    const p = await planner();
+    await ctx.app.request(
+      `/locations/${id}`,
+      await json(p, "PUT", {
+        ...G21,
+        kindId: SEEDED_KIND_IDS.reception,
+        version: 1,
+      }),
+    );
+    await ctx.app.request(
+      `/location-kinds/${SEEDED_KIND_IDS.reception}`,
+      await json(p, "PUT", { name: "Pforte", version: 1 }),
+    );
+    const now = await ctx.app.request(`/locations/${id}`, { headers: p });
+    expect(await now.json()).toMatchObject({ kindName: "Pforte" });
+    const res = await ctx.app.request(`/locations/${id}/history`, {
+      headers: p,
+    });
+    const { entries } = LocationHistory.parse(await res.json());
+    expect(entries[0]?.changes).toEqual({
+      kind: { from: "Kundenbereich", to: "Empfang" },
+    });
   });
 });

@@ -20,7 +20,7 @@ function Harness({
     resolver: zodResolver(LocationInput),
     defaultValues: {
       name: "Gebäude 21",
-      kind: "customer_area",
+      kindId: "01a23a8f-3a53-7e1a-be89-39e1de45ccde",
       openingHours: [],
     },
   });

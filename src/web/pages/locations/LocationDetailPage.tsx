@@ -26,7 +26,8 @@ import {
   compactWeek,
   dayText,
   formatDateTime,
-  kindLabel,
+  historyKindText,
+  kindText,
 } from "@/lib/locations";
 import { useCan, useCanAny } from "@/lib/permissions";
 import { ExceptionsCard } from "./ExceptionsCard";
@@ -42,7 +43,7 @@ const FIELD_LABELS: Record<string, string> = {
 
 function formatValue(field: string, value: unknown): string {
   if (value === null || value === undefined) return "—";
-  if (field === "kind") return kindLabel(String(value));
+  if (field === "kind") return historyKindText(String(value));
   if (field === "active") return value ? "aktiv" : "deaktiviert";
   if (field === "openingHours")
     return compactWeek(value as OpeningHours).join("; ");
@@ -280,7 +281,7 @@ export function LocationDetailPage() {
         <h1 className="font-heading text-h3 font-bold">{location.name}</h1>
         {!location.active && <Pill>deaktiviert</Pill>}
       </div>
-      <p className="text-muted-foreground">{kindLabel(location.kind)}</p>
+      <p className="text-muted-foreground">{kindText(location)}</p>
 
       <Card>
         <CardHeader>

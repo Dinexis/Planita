@@ -1,11 +1,13 @@
+import { useQuery } from "@tanstack/react-query";
 import {
-  LOCATION_KIND_LABELS,
+  LEGACY_KIND_LABELS,
   type Location,
-  type LocationKind,
+  LocationKindList,
   type OpeningHours,
   WEEKDAYS,
   type Weekday,
 } from "#shared/locations.js";
+import { apiFetch } from "@/lib/api";
 
 export const SHORT_DAY: Record<Weekday, string> = {
   mon: "Mo",
@@ -17,9 +19,28 @@ export const SHORT_DAY: Record<Weekday, string> = {
   sun: "So",
 };
 
-export function kindLabel(kind: LocationKind | string): string {
-  return LOCATION_KIND_LABELS[kind as LocationKind] ?? kind;
+/** The location's kind, marked when it is hidden (05fb7b20). */
+export function kindText(location: Pick<Location, "kindName" | "kindActive">) {
+  return location.kindActive
+    ? location.kindName
+    : `${location.kindName} (deaktiviert)`;
 }
+
+/**
+ * A kind value in the location history: newer entries hold the name of back
+ * then, entries before 05fb7b20 one of the old fixed keys.
+ */
+export function historyKindText(value: string): string {
+  return LEGACY_KIND_LABELS[value] ?? value;
+}
+
+/** All location kinds incl. hidden ones (05fb7b20). */
+export const useLocationKinds = () =>
+  useQuery({
+    queryKey: ["location-kinds"],
+    queryFn: () =>
+      apiFetch("/location-kinds", { schema: LocationKindList, auth: true }),
+  });
 
 /** "08:00–12:00, 13:00–17:00" or "geschlossen" for one weekday. */
 export function dayText(hours: OpeningHours, day: Weekday): string {

@@ -9,12 +9,17 @@ import {
   hoursChanged,
 } from "#shared/catalogs.js";
 import type { Employee, EmployeeInput } from "#shared/employees.js";
-import type { AuditAction, AuditEntry } from "#shared/locations.js";
+import {
+  type AuditAction,
+  type AuditEntry,
+  SEEDED_KIND_IDS,
+} from "#shared/locations.js";
 import { type Changes, diffFields } from "../audit/history.js";
 import type {
   CatalogRepository,
   CatalogResult,
   ContractTypeRepository,
+  LocationKindRepository,
 } from "../catalogs/repository.js";
 import { diffEmployee } from "../employees/diff.js";
 import type {
@@ -72,6 +77,90 @@ export class InMemoryCatalogRepository implements CatalogRepository {
   }
   async setActive(id: string, active: boolean, version: number) {
     return this.write(id, version, { active });
+  }
+}
+
+/** Standort-Arten (05fb7b20): seeded like migration 0019, keeps one active, with history. */
+export class InMemoryLocationKindRepository
+  extends InMemoryCatalogRepository
+  implements LocationKindRepository
+{
+  audit: AuditEntry[] = [];
+  private tick = 0;
+  constructor() {
+    super();
+    for (const [id, name] of [
+      [SEEDED_KIND_IDS.customerArea, "Kundenbereich"],
+      [SEEDED_KIND_IDS.reception, "Empfang"],
+      [SEEDED_KIND_IDS.trainingCenter, "Schulungszentrum"],
+      [SEEDED_KIND_IDS.other, "Sonstiges"],
+    ] as const)
+      this.rows.set(id, {
+        id,
+        name,
+        active: true,
+        version: 1,
+        updatedAt: now(),
+      });
+  }
+  private log(
+    entityId: string,
+    action: AuditAction,
+    actorId: string,
+    changes: Changes,
+  ) {
+    this.audit.unshift({
+      id: uuidv7(),
+      entityId,
+      action,
+      actorEmail: `${actorId}@example.org`,
+      occurredAt: new Date(Date.now() + this.tick++).toISOString(),
+      changes,
+    });
+  }
+  override async create(name: string, actorId = "actor") {
+    const r = await super.create(name);
+    if (r.kind === "ok")
+      this.log(r.entry.id, "created", actorId, {
+        name: { from: null, to: name },
+      });
+    return r;
+  }
+  override async rename(
+    id: string,
+    name: string,
+    version: number,
+    actorId = "actor",
+  ) {
+    const before = this.rows.get(id);
+    const r = await super.rename(id, name, version);
+    if (r.kind === "ok" && before)
+      this.log(id, "updated", actorId, diffFields(before, r.entry, ["name"]));
+    return r;
+  }
+  override async setActive(
+    id: string,
+    active: boolean,
+    version: number,
+    actorId = "actor",
+  ): Promise<CatalogResult<CatalogEntry>> {
+    const cur = this.rows.get(id);
+    if (
+      cur &&
+      !active &&
+      cur.version === version &&
+      ![...this.rows.values()].some((r) => r.active && r.id !== id)
+    )
+      return { kind: "last_active", current: cur };
+    const r = await super.setActive(id, active, version);
+    if (r.kind === "ok" && cur)
+      this.log(id, active ? "reactivated" : "deactivated", actorId, {
+        active: { from: cur.active, to: active },
+      });
+    return r;
+  }
+  async history() {
+    return [...this.audit];
   }
 }
 

@@ -30,6 +30,7 @@ import {
   InMemoryCatalogRepository,
   InMemoryContractTypeRepository,
   InMemoryEmployeeRepository,
+  InMemoryLocationKindRepository,
 } from "./fake-employees.js";
 import { InMemoryScheduleRepository } from "./fake-schedule.js";
 
@@ -141,6 +142,18 @@ export class InMemoryAuthRepository implements AuthRepository {
 
 export class InMemoryLocationRepository implements LocationRepository {
   rows = new Map<string, Location>();
+  constructor(
+    readonly kinds: InMemoryLocationKindRepository = new InMemoryLocationKindRepository(),
+  ) {}
+  /** Kind name/active as of now, like the join in the Drizzle repository. */
+  private withKind(l: Location): Location {
+    const k = this.kinds.rows.get(l.kindId);
+    return { ...l, kindName: k?.name ?? "?", kindActive: k?.active ?? false };
+  }
+  private activeKindName(id: string) {
+    const k = this.kinds.rows.get(id);
+    return k?.active ? k.name : null;
+  }
   audit: (AuditEntry & { entityId: string; actorId: string })[] = [];
   private tick = 0;
 
@@ -169,16 +182,22 @@ export class InMemoryLocationRepository implements LocationRepository {
   async list({ includeInactive }: { includeInactive: boolean }) {
     return [...this.rows.values()]
       .filter((l) => includeInactive || l.active)
+      .map((l) => this.withKind(l))
       .sort((a, b) => a.name.toLowerCase().localeCompare(b.name.toLowerCase()));
   }
   async get(id: string) {
-    return this.rows.get(id) ?? null;
+    const l = this.rows.get(id);
+    return l ? this.withKind(l) : null;
   }
   async create(input: LocationInput, actorId: string): Promise<WriteResult> {
+    const kindName = this.activeKindName(input.kindId);
+    if (kindName === null) return { kind: "kind_invalid" };
     if (this.nameTaken(input.name)) return { kind: "name_taken" };
     const location: Location = {
       id: uuidv7(),
       ...input,
+      kindName,
+      kindActive: true,
       openingHours: normalizeHours(input.openingHours),
       active: true,
       version: 1,
@@ -194,19 +213,27 @@ export class InMemoryLocationRepository implements LocationRepository {
     version: number,
     actorId: string,
   ): Promise<WriteResult> {
-    const current = this.rows.get(id);
-    if (!current) return { kind: "not_found" };
+    const stored = this.rows.get(id);
+    if (!stored) return { kind: "not_found" };
+    const current = this.withKind(stored);
     if (current.version !== version) return { kind: "conflict", current };
+    let kindName = current.kindName;
+    if (input.kindId !== current.kindId) {
+      const name = this.activeKindName(input.kindId);
+      if (name === null) return { kind: "kind_invalid" };
+      kindName = name;
+    }
     if (this.nameTaken(input.name, id)) return { kind: "name_taken" };
     const next = {
       ...current,
       ...input,
+      kindName,
       openingHours: normalizeHours(input.openingHours),
       version: version + 1,
     };
     this.rows.set(id, next);
     this.log(id, "updated", actorId, diffLocation(current, next));
-    return { kind: "ok", location: next };
+    return { kind: "ok", location: this.withKind(next) };
   }
   async setActive(
     id: string,
@@ -214,8 +241,9 @@ export class InMemoryLocationRepository implements LocationRepository {
     version: number,
     actorId: string,
   ): Promise<WriteResult> {
-    const current = this.rows.get(id);
-    if (!current) return { kind: "not_found" };
+    const stored = this.rows.get(id);
+    if (!stored) return { kind: "not_found" };
+    const current = this.withKind(stored);
     if (current.version !== version) return { kind: "conflict", current };
     const next = { ...current, active, version: version + 1 };
     this.rows.set(id, next);
@@ -289,7 +317,8 @@ export function makeTestApp(
   const repository = new InMemoryAuthRepository();
   const rateLimiter = new InMemoryRateLimiter();
   const mailer = new CapturingMailer();
-  const locations = new InMemoryLocationRepository();
+  const locationKinds = new InMemoryLocationKindRepository();
+  const locations = new InMemoryLocationRepository(locationKinds);
   const staffing = new InMemoryStaffingRepository(locations);
   const employees = new InMemoryEmployeeRepository(locations);
   const availability = new InMemoryAvailabilityRepository(employees);
@@ -313,6 +342,7 @@ export function makeTestApp(
     buildInfo: { version: "1.2.3", commit: "abc123", startedAt: new Date() },
     checkDatabase: async () => opts.databaseOk ?? true,
     locations,
+    locationKinds,
     staffing,
     employees,
     catalogs,
@@ -338,6 +368,7 @@ export function makeTestApp(
     rateLimiter,
     mailer,
     locations,
+    locationKinds,
     staffing,
     employees,
     catalogs,

@@ -4,12 +4,7 @@ import { useEffect, useState } from "react";
 import { useForm } from "react-hook-form";
 import { Link, useNavigate, useParams } from "react-router";
 import type { z } from "zod";
-import {
-  LOCATION_KIND_LABELS,
-  LOCATION_KINDS,
-  Location,
-  LocationInput,
-} from "#shared/locations.js";
+import { Location, LocationInput } from "#shared/locations.js";
 import { FormField } from "@/components/FormField";
 import { PageShell } from "@/components/PageShell";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
@@ -18,17 +13,19 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Label } from "@/components/ui/label";
 import { WeekdayHoursEditor } from "@/components/WeekdayHoursEditor";
 import { ApiError, apiFetch } from "@/lib/api";
+import { useLocationKinds } from "@/lib/locations";
 import { useCan } from "@/lib/permissions";
 
 type FormIn = z.input<typeof LocationInput>;
 type FormOut = z.output<typeof LocationInput>;
 
-const EMPTY: FormIn = { name: "", kind: "reception", openingHours: [] };
+// No kind preselected: the planner chooses one (05fb7b20).
+const EMPTY: FormIn = { name: "", kindId: "", openingHours: [] };
 
 function toForm(location: Location): FormIn {
   return {
     name: location.name,
-    kind: location.kind,
+    kindId: location.kindId,
     openingHours: location.openingHours,
   };
 }
@@ -52,6 +49,12 @@ export function LocationFormPage() {
     retry: false,
   });
 
+  const kinds = useLocationKinds();
+  // Active kinds, plus the location's own kind while it is hidden.
+  const kindOptions = (kinds.data?.items ?? []).filter(
+    (k) => k.active || k.id === existing.data?.kindId,
+  );
+
   const form = useForm<FormIn, unknown, FormOut>({
     resolver: zodResolver(LocationInput),
     defaultValues: EMPTY,
@@ -59,12 +62,13 @@ export function LocationFormPage() {
   const { errors, isSubmitting } = form.formState;
 
   // Load the stored state once (and again only on explicit "Aktuellen Stand laden").
+  // Waits for the kinds, so the select has the stored kind as an option.
   useEffect(() => {
-    if (existing.data && version === null) {
+    if (existing.data && kinds.data && version === null) {
       form.reset(toForm(existing.data));
       setVersion(existing.data.version);
     }
-  }, [existing.data, version, form]);
+  }, [existing.data, kinds.data, version, form]);
 
   const onSubmit = form.handleSubmit(async (values) => {
     setError(null);
@@ -90,7 +94,16 @@ export function LocationFormPage() {
       });
       navigate(`/standorte/${saved.id}`);
     } catch (e) {
-      if (e instanceof ApiError && e.code === "name_taken") {
+      const kindIssue =
+        e instanceof ApiError &&
+        e.code === "validation_failed" &&
+        (
+          e.body as { issues?: { field: string; message: string }[] } | null
+        )?.issues?.find((i) => i.field === "kindId");
+      if (kindIssue) {
+        form.setError("kindId", { message: kindIssue.message });
+        void kinds.refetch();
+      } else if (e instanceof ApiError && e.code === "name_taken") {
         form.setError("name", { message: "Diesen Namen gibt es schon." });
       } else if (e instanceof ApiError && e.code === "version_conflict") {
         const current = Location.safeParse(
@@ -193,22 +206,23 @@ export function LocationFormPage() {
               {...form.register("name")}
             />
             <div className="grid gap-2">
-              <Label htmlFor="kind">Art</Label>
+              <Label htmlFor="kindId">Art</Label>
               <select
-                id="kind"
+                id="kindId"
                 className="h-9 w-full rounded-md border border-input bg-transparent px-3 text-sm shadow-xs outline-none focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50"
-                aria-invalid={errors.kind ? true : undefined}
-                {...form.register("kind")}
+                aria-invalid={errors.kindId ? true : undefined}
+                {...form.register("kindId")}
               >
-                {LOCATION_KINDS.map((kind) => (
-                  <option key={kind} value={kind}>
-                    {LOCATION_KIND_LABELS[kind]}
+                <option value="">Bitte wählen</option>
+                {kindOptions.map((k) => (
+                  <option key={k.id} value={k.id}>
+                    {k.active ? k.name : `${k.name} (deaktiviert)`}
                   </option>
                 ))}
               </select>
-              {errors.kind && (
+              {errors.kindId && (
                 <p className="text-sm text-destructive">
-                  {errors.kind.message}
+                  {errors.kindId.message}
                 </p>
               )}
             </div>

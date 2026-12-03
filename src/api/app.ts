@@ -12,6 +12,7 @@ import type { BuildInfo } from "./build-info.js";
 import type {
   CatalogRepository,
   ContractTypeRepository,
+  LocationKindRepository,
 } from "./catalogs/repository.js";
 import type { EmployeeRepository } from "./employees/repository.js";
 import type { LocationRepository } from "./locations/repository.js";
@@ -21,6 +22,7 @@ import { availabilityRoutes } from "./routes/availability.js";
 import { catalogRoutes } from "./routes/catalogs.js";
 import { employeeRoutes } from "./routes/employees.js";
 import { healthRoutes } from "./routes/health.js";
+import { locationKindRoutes } from "./routes/location-kinds.js";
 import { locationRoutes } from "./routes/locations.js";
 import { meRoutes } from "./routes/me.js";
 import { referenceRoutes } from "./routes/reference.js";
@@ -35,6 +37,8 @@ export type AppDeps = {
   buildInfo: BuildInfo;
   checkDatabase: () => Promise<boolean>;
   locations: LocationRepository;
+  /** Standort-Arten (05fb7b20) */
+  locationKinds: LocationKindRepository;
   staffing: StaffingRepository;
   employees: EmployeeRepository;
   availability: AvailabilityRepository;
@@ -66,6 +70,7 @@ export function createApp({
   checkDatabase,
   auth,
   locations,
+  locationKinds,
   staffing,
   employees,
   catalogs,
@@ -140,6 +145,7 @@ export function createApp({
   app.route("/", staffingRoutes(locations, staffing, catalogs.qualifications));
   app.route("/", locationRoutes(locations, schedule, today));
   for (const prefix of [
+    "/location-kinds",
     "/employees",
     "/contract-types",
     "/qualifications",
@@ -154,6 +160,7 @@ export function createApp({
   }
   app.route("/", availabilityRoutes(availability, employees));
   app.route("/", catalogRoutes(catalogs));
+  app.route("/", locationKindRoutes(locationKinds));
   app.route("/", scheduleRoutes(schedule, today));
   app.route(
     "/",
