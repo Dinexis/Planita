@@ -3,6 +3,7 @@ import { TEST_SECRET } from "./fakes.js";
 
 export const PLANNER_ID = "01a1b4ea-7b22-7679-af8a-a22acdbb9001";
 export const MEMBER_ID = "01a1b4ea-7b22-7679-af8a-a22acdbb9002";
+export const ASSISTANT_ID = "01a1b4ea-7b22-7679-af8a-a22acdbb9003";
 
 export async function bearer(sub: string, permissions: string[]) {
   return {
@@ -15,7 +16,11 @@ export const plannerAuth = () =>
     "employees.manage",
     "availability.manage",
     "schedule.manage",
+    "schedule.read",
   ]);
+/** Planungsassistenz (story 49452a82) — mirrors the seeded role. */
+export const assistantAuth = () =>
+  bearer(ASSISTANT_ID, ["availability.manage", "schedule.read"]);
 export const memberAuth = () => bearer(MEMBER_ID, []);
 
 /** Small request helper around app.request with JSON bodies. */

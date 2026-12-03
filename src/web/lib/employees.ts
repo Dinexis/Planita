@@ -8,6 +8,7 @@ import {
 import { EmployeeInput, EmployeeList } from "#shared/employees.js";
 import { LocationList } from "#shared/locations.js";
 import { apiFetch } from "@/lib/api";
+import { useMe } from "@/lib/permissions";
 
 // --- Hours ↔ minutes (UI uses German decimal hours, the API minutes) --------
 /** 450 → "7,5 Std." */
@@ -106,16 +107,24 @@ export const useEmployees = () =>
     queryKey: ["employees"],
     queryFn: () => apiFetch("/employees", { schema: EmployeeList, auth: true }),
   });
-/** All locations incl. inactive — callers show active ones only. */
-export const useAllLocations = () =>
-  useQuery({
-    queryKey: ["locations", { includeInactive: true }],
+/**
+ * All locations incl. inactive — callers show active ones only. Inactive ones
+ * need locations.manage; without it (e.g. Planungsassistenz, 49452a82) the
+ * active ones are enough, they are all the callers display.
+ */
+export const useAllLocations = () => {
+  const me = useMe();
+  const inactive = me.data?.permissions.includes("locations.manage") ?? false;
+  return useQuery({
+    queryKey: ["locations", { includeInactive: inactive }],
     queryFn: () =>
-      apiFetch("/locations?includeInactive=true", {
+      apiFetch(`/locations${inactive ? "?includeInactive=true" : ""}`, {
         schema: LocationList,
         auth: true,
       }),
+    enabled: me.isSuccess,
   });
+};
 
 export const nameOf = (
   list: { id: string; name: string }[] | undefined,

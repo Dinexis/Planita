@@ -23,9 +23,12 @@ export type AuthConfig = {
   webAppUrl: string;
   /** Lowercased emails that hold the role "planner" (env PLANNER_EMAILS). */
   plannerEmails?: readonly string[];
+  /** Lowercased emails that hold the role "planning_assistant" (env PLANNING_ASSISTANT_EMAILS). */
+  planningAssistantEmails?: readonly string[];
 };
 
 export const PLANNER_ROLE = "planner";
+export const PLANNING_ASSISTANT_ROLE = "planning_assistant";
 
 export type Session = {
   accessToken: string;
@@ -167,22 +170,33 @@ export class AuthService {
   }
 
   /**
-   * Until there is a role management UI, PLANNER_EMAILS is the source of truth
-   * for the planner role: listed users get it, everybody else loses it.
-   * Runs on every login and refresh, before permissions go into the token.
+   * Until there is a role management UI, the email lists in the configuration
+   * are the source of truth for their roles: listed users get the role,
+   * everybody else loses it. Each list is synced on its own, so a user on both
+   * lists holds both roles. Runs on every login and refresh, before
+   * permissions go into the token.
    */
-  private async syncPlannerRole(userId: string) {
+  private async syncListRoles(userId: string) {
     const user = await this.repo.findUserById(userId);
     if (!user) return;
-    const shouldHave = (this.config.plannerEmails ?? []).includes(
-      user.email.toLowerCase(),
-    );
-    const changed = await this.repo.syncRole(userId, PLANNER_ROLE, shouldHave);
-    if (changed) {
-      this.log.info(
-        { userId, role: PLANNER_ROLE, granted: shouldHave },
-        "role synced from PLANNER_EMAILS",
-      );
+    const email = user.email.toLowerCase();
+    const lists = [
+      [PLANNER_ROLE, this.config.plannerEmails, "PLANNER_EMAILS"],
+      [
+        PLANNING_ASSISTANT_ROLE,
+        this.config.planningAssistantEmails,
+        "PLANNING_ASSISTANT_EMAILS",
+      ],
+    ] as const;
+    for (const [role, emails, source] of lists) {
+      const shouldHave = (emails ?? []).includes(email);
+      const changed = await this.repo.syncRole(userId, role, shouldHave);
+      if (changed) {
+        this.log.info(
+          { userId, role, granted: shouldHave },
+          `role synced from ${source}`,
+        );
+      }
     }
   }
 
@@ -198,7 +212,7 @@ export class AuthService {
     userId: string,
     refreshToken: string,
   ): Promise<Session> {
-    await this.syncPlannerRole(userId);
+    await this.syncListRoles(userId);
     const permissions = await this.repo.getPermissions(userId);
     return {
       accessToken: await signAccessToken(

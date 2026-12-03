@@ -1,4 +1,5 @@
 import { type Context, Hono } from "hono";
+import { createMiddleware } from "hono/factory";
 import { z } from "zod";
 import { addDays, IsoDate, mondayOf } from "#shared/availability.js";
 import { TimeOfDay, VersionOnly } from "#shared/locations.js";
@@ -32,7 +33,7 @@ import {
   type ShiftOverride,
   todayInBerlin,
 } from "#shared/schedule.js";
-import { requirePermission } from "../auth/middleware.js";
+import { requireAnyPermission, requirePermission } from "../auth/middleware.js";
 import type {
   OverrideResult,
   OverrideWrite,
@@ -44,6 +45,28 @@ import { parseJson } from "../validation.js";
 import { notFound, UUID } from "./catalogs.js";
 
 export const SCHEDULE_MANAGE = "schedule.manage";
+/** View the plan, staffing demand and day exceptions (Planungsassistenz, 49452a82). */
+export const SCHEDULE_READ = "schedule.read";
+
+/** The only routes open with schedule.read; everything else needs schedule.manage. */
+const READ_ROUTES = new Set([
+  "/schedule/week",
+  "/schedule/history",
+  "/schedule/overrides",
+]);
+
+/**
+ * Default deny: the reads listed above need schedule.read (or schedule.manage,
+ * so a planner token issued before schedule.read existed keeps working),
+ * anything else schedule.manage.
+ */
+const readGuard = requireAnyPermission(SCHEDULE_READ, SCHEDULE_MANAGE);
+const writeGuard = requirePermission(SCHEDULE_MANAGE);
+const scheduleGuard = createMiddleware<AppEnv>(async (c, next) =>
+  c.req.method === "GET" && READ_ROUTES.has(c.req.path)
+    ? readGuard(c, next)
+    : writeGuard(c, next),
+);
 
 const TimeRangeQuery = z
   .object({ startTime: TimeOfDay.optional(), endTime: TimeOfDay.optional() })
@@ -63,14 +86,14 @@ const badDate = (c: Context<AppEnv>, field: string) =>
     400,
   );
 
-/** Schichtplan (Teil 1). Mounted behind requireAuth; everything needs schedule.manage (ADR-010). */
+/** Schichtplan. Mounted behind requireAuth; see scheduleGuard for the rights (ADR-010). */
 export function scheduleRoutes(
   repo: ScheduleRepository,
   today: () => string = () => todayInBerlin(),
 ) {
   const app = new Hono<AppEnv>();
-  app.use("/schedule", requirePermission(SCHEDULE_MANAGE));
-  app.use("/schedule/*", requirePermission(SCHEDULE_MANAGE));
+  app.use("/schedule", scheduleGuard);
+  app.use("/schedule/*", scheduleGuard);
 
   app.get("/schedule/week", async (c) => {
     const start = IsoDate.safeParse(c.req.query("start"));

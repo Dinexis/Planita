@@ -75,6 +75,27 @@ describe("ExceptionsCard", () => {
     expect(rows[1]?.textContent).toContain("entfällt");
   });
 
+  it("read only: lists exceptions without edit or add (49452a82)", async () => {
+    mockApi({ [LIST]: json(200, { overrides: [added, cancelled] }) }, [
+      "schedule.read",
+    ]);
+    renderRoutes(`/standorte/${f.G21}?datum=2026-11-25`, {
+      "/standorte/:id": <ExceptionsCard location={location} editable={false} />,
+    });
+    const list = await screen.findByRole("list", {
+      name: "Ausnahmen ab heute",
+    });
+    expect(within(list).getAllByRole("listitem")).toHaveLength(2);
+    expect(screen.queryByRole("button", { name: /bearbeiten/ })).toBeNull();
+    expect(
+      screen.queryByRole("button", { name: "Ausnahme hinzufügen" }),
+    ).toBeNull();
+    // a deep link does not open the editor either
+    expect(
+      screen.queryByText(/Schicht hinzufügen|entfallen lassen/),
+    ).toBeNull();
+  });
+
   it("shows the empty state and nothing for inactive locations", async () => {
     mockApi({ [LIST]: json(200, { overrides: [] }) }, ["schedule.manage"]);
     render();

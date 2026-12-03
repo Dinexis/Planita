@@ -6,7 +6,11 @@ import { cn } from "@/lib/utils";
 
 /** Nav entries; `anyOf` hides an entry from users without any of those permissions (UI hint only, ADR-010). */
 const NAV: { to: string; label: string; anyOf?: string[] }[] = [
-  { to: "/schichtplan", label: "Schichtplan", anyOf: ["schedule.manage"] },
+  {
+    to: "/schichtplan",
+    label: "Schichtplan",
+    anyOf: ["schedule.read", "schedule.manage"],
+  },
   { to: "/standorte", label: "Standorte" },
   {
     to: "/mitarbeiter",

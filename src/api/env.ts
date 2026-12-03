@@ -7,6 +7,22 @@ const postgresUrl = z
     error: "must be a postgres:// or postgresql:// URL",
   });
 
+/** Comma-separated email list → lowercased array (role lists, ADR-010). */
+const EmailList = z
+  .string()
+  .default("")
+  .transform((value) =>
+    value
+      .split(",")
+      .map((s) => s.trim().toLowerCase())
+      .filter(Boolean),
+  )
+  .pipe(
+    z.array(
+      z.email({ error: "must be a comma-separated list of email addresses" }),
+    ),
+  );
+
 export const EnvSchema = z.object({
   NODE_ENV: z
     .enum(["development", "test", "production"])
@@ -28,20 +44,8 @@ export const EnvSchema = z.object({
     .enum(["true", "false"], { error: 'must be "true" or "false"' })
     .default("false")
     .transform((value) => value === "true"),
-  PLANNER_EMAILS: z
-    .string()
-    .default("")
-    .transform((value) =>
-      value
-        .split(",")
-        .map((s) => s.trim().toLowerCase())
-        .filter(Boolean),
-    )
-    .pipe(
-      z.array(
-        z.email({ error: "must be a comma-separated list of email addresses" }),
-      ),
-    ),
+  PLANNER_EMAILS: EmailList,
+  PLANNING_ASSISTANT_EMAILS: EmailList,
   CORS_ORIGINS: z
     .string()
     .default("")

@@ -22,7 +22,8 @@ function Row({
   onEdit,
 }: {
   o: ShiftOverride;
-  onEdit: (date: string) => void;
+  /** absent: read only (Planungsassistenz, 49452a82) */
+  onEdit?: (date: string) => void;
 }) {
   const times =
     o.kind === "closed"
@@ -55,24 +56,33 @@ function Row({
         </Pill>
       )}
       {o.people !== null && <span className="text-ink-2">Soll {o.people}</span>}
-      <Button
-        size="sm"
-        variant="ghost"
-        className="ml-auto h-6 px-1.5"
-        onClick={() => onEdit(o.date)}
-        aria-label={`Ausnahme am ${dayText(o.date)} ${times} bearbeiten`}
-      >
-        Bearbeiten
-      </Button>
+      {onEdit && (
+        <Button
+          size="sm"
+          variant="ghost"
+          className="ml-auto h-6 px-1.5"
+          onClick={() => onEdit(o.date)}
+          aria-label={`Ausnahme am ${dayText(o.date)} ${times} bearbeiten`}
+        >
+          Bearbeiten
+        </Button>
+      )}
     </li>
   );
 }
 
 /**
  * Dated exceptions of a location (story 16bb5be3): list from today on plus the
- * editor for one chosen date. Needs schedule.manage — the caller checks it.
+ * editor for one chosen date. Reading needs schedule.read, editing
+ * schedule.manage — the caller checks both and passes `editable`.
  */
-export function ExceptionsCard({ location }: { location: Location }) {
+export function ExceptionsCard({
+  location,
+  editable = true,
+}: {
+  location: Location;
+  editable?: boolean;
+}) {
   const today = todayInBerlin();
   const [params] = useSearchParams();
   const requested = IsoDate.safeParse(params.get("datum"));
@@ -136,37 +146,39 @@ export function ExceptionsCard({ location }: { location: Location }) {
             {list.data && list.data.overrides.length > 0 && (
               <ul aria-label="Ausnahmen ab heute">
                 {list.data.overrides.map((o) => (
-                  <Row key={o.id} o={o} onEdit={open} />
+                  <Row key={o.id} o={o} onEdit={editable ? open : undefined} />
                 ))}
               </ul>
             )}
-            <form
-              className="flex flex-wrap items-end gap-2"
-              onSubmit={(e) => {
-                e.preventDefault();
-                if (draft && draft >= today) setDate(draft);
-              }}
-            >
-              <div className="grid gap-1">
-                <Label htmlFor={fieldId}>Datum</Label>
-                <Input
-                  id={fieldId}
-                  type="date"
-                  min={today}
-                  value={draft}
-                  onChange={(e) => setDraft(e.target.value)}
-                  className="h-9 w-44"
-                />
-              </div>
-              <Button
-                type="submit"
-                variant="outline"
-                disabled={!draft || draft < today}
+            {editable && (
+              <form
+                className="flex flex-wrap items-end gap-2"
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  if (draft && draft >= today) setDate(draft);
+                }}
               >
-                Ausnahme hinzufügen
-              </Button>
-            </form>
-            {date && (
+                <div className="grid gap-1">
+                  <Label htmlFor={fieldId}>Datum</Label>
+                  <Input
+                    id={fieldId}
+                    type="date"
+                    min={today}
+                    value={draft}
+                    onChange={(e) => setDraft(e.target.value)}
+                    className="h-9 w-44"
+                  />
+                </div>
+                <Button
+                  type="submit"
+                  variant="outline"
+                  disabled={!draft || draft < today}
+                >
+                  Ausnahme hinzufügen
+                </Button>
+              </form>
+            )}
+            {editable && date && (
               <div className="rounded-md border p-3">
                 <ExceptionDay key={date} locationId={location.id} date={date} />
               </div>

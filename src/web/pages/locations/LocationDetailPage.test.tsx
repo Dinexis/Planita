@@ -89,16 +89,24 @@ describe("LocationDetailPage – Besetzungsbedarf", () => {
     ).toBe(false);
   });
 
-  it("shows the exceptions card with schedule.manage alone, without staffing and history", async () => {
-    const fetch = setup(["schedule.manage"]);
+  it("shows exceptions and staffing read-only with schedule.read, without history (49452a82)", async () => {
+    const fetch = setup(["availability.manage", "schedule.read"]);
     expect(await screen.findByText("Keine Ausnahmen ab heute.")).toBeTruthy();
-    expect(screen.queryByText("Besetzungsbedarf")).toBeNull();
+    expect(await screen.findByText("07:30–19:00 · 2 Personen")).toBeTruthy();
     expect(
-      fetch.mock.calls.some(([u]) => String(u).includes("/staffing")),
-    ).toBe(false);
+      screen.queryByRole("link", { name: "Besetzungsbedarf bearbeiten" }),
+    ).toBeNull();
+    expect(
+      screen.queryByRole("button", { name: "Ausnahme hinzufügen" }),
+    ).toBeNull();
+    expect(screen.queryByRole("link", { name: "Bearbeiten" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Deaktivieren" })).toBeNull();
+    expect(fetch.mock.calls.some(([u]) => String(u).endsWith("/history"))).toBe(
+      false,
+    );
   });
 
-  it("hides the exceptions card without schedule.manage", async () => {
+  it("hides the exceptions card without schedule.read", async () => {
     const fetch = setup(["locations.manage"]);
     expect(await screen.findByText("Besetzungsbedarf")).toBeTruthy();
     expect(screen.queryByText("Ausnahmen")).toBeNull();

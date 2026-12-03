@@ -26,6 +26,7 @@ describe("parseEnv", () => {
       WEB_APP_URL: "http://localhost:5173",
       TRUST_PROXY: false,
       PLANNER_EMAILS: [],
+      PLANNING_ASSISTANT_EMAILS: [],
       CORS_ORIGINS: [],
       COOKIE_SAMESITE: "lax",
       HOST: "::",
@@ -100,5 +101,18 @@ describe("parseEnv", () => {
       parseEnv({ ...BASE, PLANNER_EMAILS: "not-an-email" }),
     );
     expect(error.issues.map((i) => i.variable)).toContain("PLANNER_EMAILS");
+  });
+
+  it("parses PLANNING_ASSISTANT_EMAILS the same way", () => {
+    expect(
+      parseEnv({ ...BASE, PLANNING_ASSISTANT_EMAILS: " Ina@Example.org " })
+        .PLANNING_ASSISTANT_EMAILS,
+    ).toEqual(["ina@example.org"]);
+    const error = errorOf(() =>
+      parseEnv({ ...BASE, PLANNING_ASSISTANT_EMAILS: "nope" }),
+    );
+    expect(error.issues.map((i) => i.variable)).toContain(
+      "PLANNING_ASSISTANT_EMAILS",
+    );
   });
 });

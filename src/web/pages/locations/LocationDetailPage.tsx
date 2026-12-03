@@ -28,7 +28,7 @@ import {
   formatDateTime,
   kindLabel,
 } from "@/lib/locations";
-import { useCan } from "@/lib/permissions";
+import { useCan, useCanAny } from "@/lib/permissions";
 import { ExceptionsCard } from "./ExceptionsCard";
 
 const ACTION_LABELS = AUDIT_ACTION_LABELS;
@@ -136,7 +136,14 @@ function QualificationDemand({
   );
 }
 
-function StaffingCard({ location }: { location: Location }) {
+function StaffingCard({
+  location,
+  editable,
+}: {
+  location: Location;
+  /** false: read only (Planungsassistenz, 49452a82) */
+  editable: boolean;
+}) {
   const staffing = useQuery({
     queryKey: ["staffing", location.id],
     queryFn: () =>
@@ -149,13 +156,15 @@ function StaffingCard({ location }: { location: Location }) {
     <Card>
       <CardHeader className="flex flex-row flex-wrap items-center justify-between gap-3">
         <CardTitle>Besetzungsbedarf</CardTitle>
-        <Link
-          to={`/standorte/${location.id}/bedarf`}
-          className={buttonVariants({ variant: "outline", size: "sm" })}
-          aria-label="Besetzungsbedarf bearbeiten"
-        >
-          Bearbeiten
-        </Link>
+        {editable && (
+          <Link
+            to={`/standorte/${location.id}/bedarf`}
+            className={buttonVariants({ variant: "outline", size: "sm" })}
+            aria-label="Besetzungsbedarf bearbeiten"
+          >
+            Bearbeiten
+          </Link>
+        )}
       </CardHeader>
       <CardContent className="text-sm">
         {staffing.isPending && (
@@ -191,6 +200,7 @@ export function LocationDetailPage() {
   const { id = "" } = useParams();
   const canManage = useCan("locations.manage");
   const canPlan = useCan("schedule.manage");
+  const canSee = useCanAny("schedule.read", "schedule.manage");
   const queryClient = useQueryClient();
   const [confirming, setConfirming] = useState(false);
 
@@ -346,9 +356,11 @@ export function LocationDetailPage() {
         </Alert>
       )}
 
-      {canManage && <StaffingCard location={location} />}
+      {(canManage || canSee) && (
+        <StaffingCard location={location} editable={canManage} />
+      )}
 
-      {canPlan && <ExceptionsCard location={location} />}
+      {canSee && <ExceptionsCard location={location} editable={canPlan} />}
 
       {canManage && <History id={location.id} />}
     </PageShell>

@@ -55,6 +55,7 @@ export type AppDeps = {
     cookiePolicy: CookiePolicy;
     corsOrigins: readonly string[];
     plannerEmails?: readonly string[];
+    planningAssistantEmails?: readonly string[];
     clientIp: (c: Context) => string;
   };
 };
@@ -115,6 +116,7 @@ export function createApp({
       jwtSecret: auth.jwtSecret,
       webAppUrl: auth.webAppUrl,
       plannerEmails: auth.plannerEmails,
+      planningAssistantEmails: auth.planningAssistantEmails,
     },
     logger,
   );

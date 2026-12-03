@@ -3,34 +3,40 @@ import {
   StaffingUpdate,
   windowsOutsideOpeningHours,
 } from "#shared/staffing.js";
-import { requirePermission } from "../auth/middleware.js";
+import { requireAnyPermission, requirePermission } from "../auth/middleware.js";
 import type { CatalogRepository } from "../catalogs/repository.js";
 import type { LocationRepository } from "../locations/repository.js";
 import type { StaffingRepository } from "../staffing/repository.js";
 import type { AppEnv } from "../types.js";
 import { parseJson } from "../validation.js";
 import { MANAGE } from "./locations.js";
+import { SCHEDULE_MANAGE, SCHEDULE_READ } from "./schedule.js";
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
-/** Staffing demand is planner knowledge: read AND write need locations.manage (ADR-010). */
+/** Staffing demand: write needs locations.manage, read also schedule.read (ADR-010, 49452a82). */
 export function staffingRoutes(
   locations: LocationRepository,
   staffing: StaffingRepository,
   qualifications?: CatalogRepository,
 ) {
   const app = new Hono<AppEnv>();
-  app.use("/locations/:id/staffing", requirePermission(MANAGE));
+  app.get(
+    "/locations/:id/staffing",
+    requireAnyPermission(MANAGE, SCHEDULE_READ, SCHEDULE_MANAGE),
+    async (c) => {
+      const id = c.req.param("id");
+      if (!UUID.test(id) || !(await locations.get(id))) {
+        return c.json(
+          { error: "not_found", requestId: c.get("requestId") },
+          404,
+        );
+      }
+      return c.json(await staffing.get(id), 200);
+    },
+  );
 
-  app.get("/locations/:id/staffing", async (c) => {
-    const id = c.req.param("id");
-    if (!UUID.test(id) || !(await locations.get(id))) {
-      return c.json({ error: "not_found", requestId: c.get("requestId") }, 404);
-    }
-    return c.json(await staffing.get(id), 200);
-  });
-
-  app.put("/locations/:id/staffing", async (c) => {
+  app.put("/locations/:id/staffing", requirePermission(MANAGE), async (c) => {
     const id = c.req.param("id");
     const location = UUID.test(id) ? await locations.get(id) : null;
     if (!location)

@@ -5,8 +5,11 @@ import { verifyAccessToken } from "./tokens.js";
 
 const PW = "a-long-enough-password";
 
-async function setup(plannerEmails: string[]) {
-  const ctx = makeTestApp({ plannerEmails });
+async function setup(
+  plannerEmails: string[],
+  planningAssistantEmails: string[] = [],
+) {
+  const ctx = makeTestApp({ plannerEmails, planningAssistantEmails });
   const user = {
     id: "01a1b4ea-7b22-7679-af8a-a22acdbb9101",
     email: "anke@example.org",
@@ -53,5 +56,35 @@ describe("planner role from PLANNER_EMAILS", () => {
     expect(
       (await verifyAccessToken(accessToken, TEST_SECRET))?.permissions,
     ).not.toContain("locations.manage");
+  });
+});
+
+describe("planning assistant role from PLANNING_ASSISTANT_EMAILS", () => {
+  it("listed user gets exactly availability.manage and schedule.read", async () => {
+    const { ctx } = await setup([], ["anke@example.org"]);
+    const { claims } = await loginPermissions(ctx);
+    expect(claims?.permissions).toEqual([
+      "availability.manage",
+      "schedule.read",
+    ]);
+  });
+
+  it("on both lists the user holds both roles", async () => {
+    const { ctx } = await setup(["anke@example.org"], ["anke@example.org"]);
+    const { claims } = await loginPermissions(ctx);
+    expect(claims?.permissions).toContain("schedule.manage");
+    expect(claims?.permissions).toContain("schedule.read");
+    expect(
+      ctx.repository.userRoleKeys.get(
+        [...ctx.repository.users.keys()][0] as string,
+      ),
+    ).toEqual(new Set(["planner", "planning_assistant"]));
+  });
+
+  it("removed from the list: the role is gone at the next login", async () => {
+    const { ctx, user } = await setup([]);
+    ctx.repository.userRoleKeys.set(user.id, new Set(["planning_assistant"]));
+    const { claims } = await loginPermissions(ctx);
+    expect(claims?.permissions).toEqual([]);
   });
 });

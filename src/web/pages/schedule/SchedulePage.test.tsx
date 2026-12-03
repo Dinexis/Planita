@@ -189,14 +189,68 @@ describe("SchedulePage", () => {
     expect(within(monday).getByText("fehlt 2")).toBeTruthy();
   });
 
-  it("is refused without schedule.manage", async () => {
+  it("is refused without schedule.read", async () => {
     mockApi({}, ["employees.manage"]);
     render();
     expect(
-      await screen.findByText(
-        "Dir fehlt das Recht, den Schichtplan zu pflegen.",
-      ),
+      await screen.findByText("Dir fehlt das Recht, den Schichtplan zu sehen."),
     ).toBeTruthy();
+  });
+
+  it("schedule.read alone: the whole week, without any edit control (49452a82)", async () => {
+    const fetch = mockApi(
+      {
+        [`GET /schedule/week?start=${f.MON}`]: json(
+          200,
+          f.week({
+            assignments: [
+              f.asg({
+                employeeId: f.BEN,
+                date: "2026-11-17",
+                start: "07:30",
+                end: "12:00",
+              }),
+            ],
+          }),
+        ),
+        [`GET /schedule/history?locationId=${f.G21}&start=${f.MON}`]: json(
+          200,
+          { entries: [] },
+        ),
+      },
+      ["availability.manage", "schedule.read"],
+    );
+    render();
+    const wednesday = (
+      await screen.findAllByRole("region", { name: "Di 17.11." })
+    )[0] as HTMLElement;
+    expect(within(wednesday).getByText("heute")).toBeTruthy();
+    expect(screen.getByRole("table")).toBeTruthy();
+    expect(
+      screen.getByText("Nur Ansicht – den Schichtplan ändert die Planerin."),
+    ).toBeTruthy();
+    for (const name of [
+      /einteilen/,
+      /Woche übernehmen/,
+      /Veröffentlichen/,
+      /Tage schließen/,
+      /wieder öffnen/,
+      /zurücknehmen/,
+    ])
+      expect(screen.queryByRole("button", { name })).toBeNull();
+    // a bar opens its details, but without "Austeilen"
+    await userEvent.click(
+      within(wednesday).getByRole("button", {
+        name: "Brandt, Ben, 07:30–12:00",
+      }),
+    );
+    expect(screen.queryByRole("button", { name: /Austeilen/ })).toBeNull();
+    // no request to an edit-only endpoint
+    expect(
+      fetch.mock.calls.some(([u]) =>
+        /\/schedule\/(copies|publications|alone-impact)/.test(String(u)),
+      ),
+    ).toBe(false);
   });
 });
 

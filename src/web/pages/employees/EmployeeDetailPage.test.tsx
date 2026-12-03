@@ -26,7 +26,10 @@ function setup(
       "GET /contract-types": json(200, f.contractTypes),
       "GET /qualifications": json(200, f.qualifications),
       "GET /system-accesses": json(200, f.systems),
-      "GET /locations?includeInactive=true": json(200, f.locations),
+      ...(permissions?.includes("locations.manage") === false
+        ? {}
+        : { "GET /locations?includeInactive=true": json(200, f.locations) }),
+      "GET /locations": json(200, f.locations),
     },
     permissions,
   );
@@ -34,6 +37,24 @@ function setup(
     "/mitarbeiter/:id": <EmployeeDetailPage />,
   });
 }
+
+describe("EmployeeDetailPage – Planungsassistenz (49452a82)", () => {
+  it("shows the locations of the profile without asking for inactive ones", async () => {
+    setup(
+      { ...f.anna, locationMode: "all_except_blocked" },
+      [],
+      {
+        [`GET /employees/${f.ANNA}/availability`]: json(200, {
+          absences: [],
+          rules: [],
+        }),
+      },
+      ["availability.manage", "schedule.read"],
+    );
+    expect(await screen.findByText("Gebäude 5")).toBeTruthy();
+    expect(screen.queryByRole("link", { name: /Bearbeiten/ })).toBeNull();
+  });
+});
 
 describe("EmployeeDetailPage (dc6c6578)", () => {
   it("shows a missing mobile number and the mode with releases", async () => {

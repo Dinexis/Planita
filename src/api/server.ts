@@ -59,6 +59,7 @@ const app = createApp({
     ),
     corsOrigins: env.CORS_ORIGINS,
     plannerEmails: env.PLANNER_EMAILS,
+    planningAssistantEmails: env.PLANNING_ASSISTANT_EMAILS,
     clientIp: createClientIpResolver(env.TRUST_PROXY),
   },
 });

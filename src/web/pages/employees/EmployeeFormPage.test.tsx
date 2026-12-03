@@ -17,6 +17,7 @@ const lists = {
   "GET /qualifications": json(200, f.qualifications),
   "GET /system-accesses": json(200, f.systems),
   "GET /locations?includeInactive=true": json(200, f.locations),
+  "GET /locations": json(200, f.locations),
 };
 const routes = {
   "/mitarbeiter/neu": <EmployeeFormPage />,

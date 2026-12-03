@@ -45,7 +45,7 @@ import { Status } from "@/components/ui/status";
 import { WeekViewToggle } from "@/components/WeekViewToggle";
 import { ApiError, apiFetch } from "@/lib/api";
 import { formatDateTime } from "@/lib/locations";
-import { useCan } from "@/lib/permissions";
+import { useCan, useCanAny } from "@/lib/permissions";
 import { todayInBerlin } from "@/lib/time";
 import { cn } from "@/lib/utils";
 import { useWeekView, visibleDays } from "@/lib/week-view";
@@ -937,8 +937,11 @@ function PublicationStatus({
 
 /** /schichtplan — weekly plan per location (story a238fced). */
 export function SchedulePage() {
-  const canView = useCan("schedule.manage");
+  // schedule.read views, schedule.manage edits (Planungsassistenz, 49452a82)
+  const canView = useCanAny("schedule.read", "schedule.manage");
+  const canEdit = useCan("schedule.manage");
   const desktop = useIsDesktop();
+  const edit = desktop && canEdit;
   const [params, setParams] = useSearchParams();
   const requested = IsoDate.safeParse(params.get("woche"));
   const today = todayInBerlin();
@@ -968,7 +971,7 @@ export function SchedulePage() {
       <PageShell>
         <Alert variant="destructive">
           <AlertDescription>
-            Dir fehlt das Recht, den Schichtplan zu pflegen.
+            Dir fehlt das Recht, den Schichtplan zu sehen.
           </AlertDescription>
         </Alert>
       </PageShell>
@@ -995,17 +998,17 @@ export function SchedulePage() {
           {week && (
             <PublicationStatus
               week={week}
-              editable={desktop && start >= thisWeek}
+              editable={edit && start >= thisWeek}
             />
           )}
         </div>
         <div className="flex flex-wrap gap-2">
-          {desktop && week && week.locations.length > 0 && (
+          {edit && week && week.locations.length > 0 && (
             <Button size="sm" onClick={() => setCopying(true)}>
               Woche übernehmen
             </Button>
           )}
-          {desktop && week && week.locations.length > 0 && (
+          {edit && week && week.locations.length > 0 && (
             <Button
               size="sm"
               variant="outline"
@@ -1014,7 +1017,7 @@ export function SchedulePage() {
               Veröffentlichen
             </Button>
           )}
-          {desktop && week && week.locations.length > 0 && (
+          {edit && week && week.locations.length > 0 && (
             <Button
               size="sm"
               variant="outline"
@@ -1063,10 +1066,16 @@ export function SchedulePage() {
           </Button>
         ))}
       </nav>
-      {!desktop && (
+      {!canEdit ? (
         <p className="text-sm text-muted-foreground">
-          Auf dem Handy nur lesen – geplant wird am PC.
+          Nur Ansicht – den Schichtplan ändert die Planerin.
         </p>
+      ) : (
+        !desktop && (
+          <p className="text-sm text-muted-foreground">
+            Auf dem Handy nur lesen – geplant wird am PC.
+          </p>
+        )
       )}
 
       {query.isPending && (
@@ -1141,7 +1150,7 @@ export function SchedulePage() {
                     ),
                     week.overrides,
                   )}
-                  editableWeek={desktop}
+                  editableWeek={edit}
                   onAssign={setShift}
                   onReopen={(preset) => setClosing({ mode: "reopen", preset })}
                 />
@@ -1152,7 +1161,7 @@ export function SchedulePage() {
         </Card>
       ))}
 
-      {week && week.locations.length > 0 && (
+      {canEdit && week && week.locations.length > 0 && (
         <Card>
           <CardContent className="pt-4">
             <CopyList week={week} editable={desktop} />

@@ -19,6 +19,7 @@ function setup(employees: object = f.employees) {
     "GET /qualifications": json(200, f.qualifications),
     "GET /system-accesses": json(200, f.systems),
     "GET /locations?includeInactive=true": json(200, f.locations),
+    "GET /locations": json(200, f.locations),
   });
   renderRoutes("/mitarbeiter", { "/mitarbeiter": <EmployeeListPage /> });
 }
@@ -44,6 +45,8 @@ describe("EmployeeListPage", () => {
   it("filters by qualification and by training at a location (Springer count everywhere)", async () => {
     setup();
     await screen.findByText("Müller, Anna");
+    // locations load once /me has answered
+    await screen.findByRole("option", { name: "Gebäude 5" });
     await userEvent.selectOptions(
       screen.getByLabelText("Eingearbeitet an"),
       f.G5,
@@ -73,6 +76,7 @@ describe("EmployeeListPage – read-only", () => {
         "GET /qualifications": json(200, f.qualifications),
         "GET /system-accesses": json(200, f.systems),
         "GET /locations?includeInactive=true": json(200, f.locations),
+        "GET /locations": json(200, f.locations),
       },
       ["availability.manage"],
     );

@@ -79,7 +79,9 @@ export class InMemoryAuthRepository implements AuthRepository {
       "employees.manage",
       "availability.manage",
       "schedule.manage",
+      "schedule.read",
     ],
+    planning_assistant: ["availability.manage", "schedule.read"],
   };
   userRoleKeys = new Map<string, Set<string>>();
 
@@ -280,6 +282,7 @@ export function makeTestApp(
     cookiePolicy?: CookiePolicy;
     corsOrigins?: string[];
     plannerEmails?: string[];
+    planningAssistantEmails?: string[];
     today?: () => string;
   } = {},
 ) {
@@ -325,6 +328,7 @@ export function makeTestApp(
       cookiePolicy: opts.cookiePolicy ?? { secure: false, sameSite: "Lax" },
       corsOrigins: opts.corsOrigins ?? [],
       plannerEmails: opts.plannerEmails ?? [],
+      planningAssistantEmails: opts.planningAssistantEmails ?? [],
       clientIp: () => "203.0.113.7",
     },
   });

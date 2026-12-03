@@ -127,6 +127,13 @@
       "when": 1796115697939,
       "tag": "0017_day_closures",
       "breakpoints": true
+    },
+    {
+      "idx": 18,
+      "version": "7",
+      "when": 1796275122503,
+      "tag": "0018_seed_planning_assistant",
+      "breakpoints": true
     }
   ]
 }
