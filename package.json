@@ -24,7 +24,8 @@
     "db:generate": "drizzle-kit generate",
     "db:migrate": "drizzle-kit migrate",
     "db:studio": "drizzle-kit studio",
-    "db:seed:user": "tsx --env-file-if-exists=.env --conditions=development src/api/scripts/seed-user.ts"
+    "db:seed:user": "tsx --env-file-if-exists=.env --conditions=development src/api/scripts/seed-user.ts",
+    "roles:grant": "tsx --env-file-if-exists=.env --conditions=development src/api/scripts/grant-role.ts"
   },
   "devDependencies": {
     "@biomejs/biome": "^2.6.6",

@@ -2,6 +2,7 @@ import { useQuery } from "@tanstack/react-query";
 import { Link } from "react-router";
 import { MeResponse } from "#shared/auth.js";
 import { HealthResponse } from "#shared/health.js";
+import { ROLES_MANAGE } from "#shared/roles.js";
 import { useAuth } from "@/auth/AuthProvider";
 import { PageShell } from "@/components/PageShell";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
@@ -136,7 +137,15 @@ function AccountCard() {
                 </dd>
               </dl>
             )}
-            <div>
+            <div className="flex flex-wrap gap-3">
+              {me.data?.permissions.includes(ROLES_MANAGE) && (
+                <Link
+                  to="/rollen"
+                  className={cn(buttonVariants({ variant: "outline" }))}
+                >
+                  Rollen verwalten
+                </Link>
+              )}
               <Button variant="outline" onClick={() => void logout()}>
                 Abmelden
               </Button>

@@ -21,14 +21,7 @@ export const LIMITS = {
 export type AuthConfig = {
   jwtSecret: string;
   webAppUrl: string;
-  /** Lowercased emails that hold the role "planner" (env PLANNER_EMAILS). */
-  plannerEmails?: readonly string[];
-  /** Lowercased emails that hold the role "planning_assistant" (env PLANNING_ASSISTANT_EMAILS). */
-  planningAssistantEmails?: readonly string[];
 };
-
-export const PLANNER_ROLE = "planner";
-export const PLANNING_ASSISTANT_ROLE = "planning_assistant";
 
 export type Session = {
   accessToken: string;
@@ -169,37 +162,6 @@ export class AuthService {
     return this.repo.findUserById(userId);
   }
 
-  /**
-   * Until there is a role management UI, the email lists in the configuration
-   * are the source of truth for their roles: listed users get the role,
-   * everybody else loses it. Each list is synced on its own, so a user on both
-   * lists holds both roles. Runs on every login and refresh, before
-   * permissions go into the token.
-   */
-  private async syncListRoles(userId: string) {
-    const user = await this.repo.findUserById(userId);
-    if (!user) return;
-    const email = user.email.toLowerCase();
-    const lists = [
-      [PLANNER_ROLE, this.config.plannerEmails, "PLANNER_EMAILS"],
-      [
-        PLANNING_ASSISTANT_ROLE,
-        this.config.planningAssistantEmails,
-        "PLANNING_ASSISTANT_EMAILS",
-      ],
-    ] as const;
-    for (const [role, emails, source] of lists) {
-      const shouldHave = (emails ?? []).includes(email);
-      const changed = await this.repo.syncRole(userId, role, shouldHave);
-      if (changed) {
-        this.log.info(
-          { userId, role, granted: shouldHave },
-          `role synced from ${source}`,
-        );
-      }
-    }
-  }
-
   private async reuseDetected(userId: string) {
     await this.repo.revokeAllForUser(userId);
     this.log.warn(
@@ -212,7 +174,8 @@ export class AuthService {
     userId: string,
     refreshToken: string,
   ): Promise<Session> {
-    await this.syncListRoles(userId);
+    // Roles are assigned on the roles screen (4656b5b9); permissions are
+    // re-read on every login and refresh, so a change applies within 15 min.
     const permissions = await this.repo.getPermissions(userId);
     return {
       accessToken: await signAccessToken(

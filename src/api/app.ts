@@ -17,6 +17,7 @@ import type {
 import type { EmployeeRepository } from "./employees/repository.js";
 import type { LocationRepository } from "./locations/repository.js";
 import type { Mailer } from "./mail/mailer.js";
+import type { RoleRepository } from "./roles/repository.js";
 import { authRoutes } from "./routes/auth.js";
 import { availabilityRoutes } from "./routes/availability.js";
 import { catalogRoutes } from "./routes/catalogs.js";
@@ -26,6 +27,7 @@ import { locationKindRoutes } from "./routes/location-kinds.js";
 import { locationRoutes } from "./routes/locations.js";
 import { meRoutes } from "./routes/me.js";
 import { referenceRoutes } from "./routes/reference.js";
+import { roleRoutes } from "./routes/roles.js";
 import { scheduleRoutes } from "./routes/schedule.js";
 import { staffingRoutes } from "./routes/staffing.js";
 import type { ScheduleRepository } from "./schedule/repository.js";
@@ -43,6 +45,8 @@ export type AppDeps = {
   employees: EmployeeRepository;
   availability: AvailabilityRepository;
   schedule: ScheduleRepository;
+  /** Rollenverwaltung (4656b5b9) */
+  roles: RoleRepository;
   /** Injected for tests; defaults to today in Europe/Berlin. */
   today?: () => string;
   catalogs: {
@@ -58,8 +62,6 @@ export type AppDeps = {
     webAppUrl: string;
     cookiePolicy: CookiePolicy;
     corsOrigins: readonly string[];
-    plannerEmails?: readonly string[];
-    planningAssistantEmails?: readonly string[];
     clientIp: (c: Context) => string;
   };
 };
@@ -76,6 +78,7 @@ export function createApp({
   catalogs,
   availability,
   schedule,
+  roles,
   today,
 }: AppDeps) {
   const app = new Hono<AppEnv>();
@@ -120,8 +123,6 @@ export function createApp({
     {
       jwtSecret: auth.jwtSecret,
       webAppUrl: auth.webAppUrl,
-      plannerEmails: auth.plannerEmails,
-      planningAssistantEmails: auth.planningAssistantEmails,
     },
     logger,
   );
@@ -154,6 +155,7 @@ export function createApp({
     "/availability-rules",
     "/availability",
     "/schedule",
+    "/roles",
   ]) {
     app.use(prefix, authenticated);
     app.use(`${prefix}/*`, authenticated);
@@ -162,6 +164,7 @@ export function createApp({
   app.route("/", catalogRoutes(catalogs));
   app.route("/", locationKindRoutes(locationKinds));
   app.route("/", scheduleRoutes(schedule, today));
+  app.route("/", roleRoutes(roles));
   app.route(
     "/",
     employeeRoutes({ employees, locations, schedule, today, ...catalogs }),

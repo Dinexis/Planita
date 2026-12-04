@@ -50,6 +50,12 @@ server {
     include /etc/nginx/api-proxy.conf;
   }
 
+  # Role management API (the page lives under /rollen, so no collision)
+  location ~ ^/roles(/|$) {
+    proxy_pass $api_upstream;
+    include /etc/nginx/api-proxy.conf;
+  }
+
   # Employees API + Auswahllisten + availability (pages live under /mitarbeiter, so no collision)
   location ~ ^/(employees|contract-types|qualifications|system-accesses|absences|availability-rules|availability|schedule)(/|$) {
     proxy_pass $api_upstream;

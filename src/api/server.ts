@@ -16,6 +16,7 @@ import { loadEnv } from "./env.js";
 import { DrizzleLocationRepository } from "./locations/repository.js";
 import { createLogger } from "./logger.js";
 import { ConsoleMailer } from "./mail/mailer.js";
+import { DrizzleRoleRepository } from "./roles/repository.js";
 import { DrizzleScheduleRepository } from "./schedule/repository.js";
 import { DrizzleStaffingRepository } from "./staffing/repository.js";
 
@@ -43,6 +44,7 @@ const app = createApp({
   employees: new DrizzleEmployeeRepository(db),
   availability: new DrizzleAvailabilityRepository(db),
   schedule: new DrizzleScheduleRepository(db),
+  roles: new DrizzleRoleRepository(db),
   catalogs: {
     contractTypes: new DrizzleContractTypeRepository(db),
     qualifications: DrizzleCatalogRepository.qualifications(db),
@@ -59,8 +61,6 @@ const app = createApp({
       env.COOKIE_SAMESITE,
     ),
     corsOrigins: env.CORS_ORIGINS,
-    plannerEmails: env.PLANNER_EMAILS,
-    planningAssistantEmails: env.PLANNING_ASSISTANT_EMAILS,
     clientIp: createClientIpResolver(env.TRUST_PROXY),
   },
 });

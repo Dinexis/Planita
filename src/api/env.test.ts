@@ -25,8 +25,6 @@ describe("parseEnv", () => {
       JWT_SECRET: JWT,
       WEB_APP_URL: "http://localhost:5173",
       TRUST_PROXY: false,
-      PLANNER_EMAILS: [],
-      PLANNING_ASSISTANT_EMAILS: [],
       CORS_ORIGINS: [],
       COOKIE_SAMESITE: "lax",
       HOST: "::",
@@ -90,29 +88,13 @@ describe("parseEnv", () => {
     expect(sameSite.issues.map((i) => i.variable)).toContain("COOKIE_SAMESITE");
   });
 
-  it("parses PLANNER_EMAILS lowercased and rejects non-emails", () => {
-    expect(
-      parseEnv({
-        ...BASE,
-        PLANNER_EMAILS: " Anke@Example.org, bob@example.org ",
-      }).PLANNER_EMAILS,
-    ).toEqual(["anke@example.org", "bob@example.org"]);
-    const error = errorOf(() =>
-      parseEnv({ ...BASE, PLANNER_EMAILS: "not-an-email" }),
-    );
-    expect(error.issues.map((i) => i.variable)).toContain("PLANNER_EMAILS");
-  });
-
-  it("parses PLANNING_ASSISTANT_EMAILS the same way", () => {
-    expect(
-      parseEnv({ ...BASE, PLANNING_ASSISTANT_EMAILS: " Ina@Example.org " })
-        .PLANNING_ASSISTANT_EMAILS,
-    ).toEqual(["ina@example.org"]);
-    const error = errorOf(() =>
-      parseEnv({ ...BASE, PLANNING_ASSISTANT_EMAILS: "nope" }),
-    );
-    expect(error.issues.map((i) => i.variable)).toContain(
-      "PLANNING_ASSISTANT_EMAILS",
-    );
+  it("ignores leftover role lists — roles live in the app now (4656b5b9)", () => {
+    const env = parseEnv({
+      ...BASE,
+      PLANNER_EMAILS: "not-an-email",
+      PLANNING_ASSISTANT_EMAILS: "anke@example.org",
+    });
+    expect(env).not.toHaveProperty("PLANNER_EMAILS");
+    expect(env).not.toHaveProperty("PLANNING_ASSISTANT_EMAILS");
   });
 });

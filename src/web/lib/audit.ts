@@ -22,4 +22,6 @@ export const AUDIT_ACTION_LABELS: Record<AuditEntry["action"], string> = {
   unpublished: "Veröffentlichung zurückgenommen",
   day_closed: "Tag geschlossen",
   day_reopened: "Tag wieder geöffnet",
+  role_granted: "Rolle gegeben",
+  role_revoked: "Rolle entzogen",
 };

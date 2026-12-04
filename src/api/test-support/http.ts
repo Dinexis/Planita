@@ -17,6 +17,7 @@ export const plannerAuth = () =>
     "availability.manage",
     "schedule.manage",
     "schedule.read",
+    "roles.manage",
   ]);
 /** Planungsassistenz (story 49452a82) — mirrors the seeded role. */
 export const assistantAuth = () =>

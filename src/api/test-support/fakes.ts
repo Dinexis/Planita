@@ -32,6 +32,7 @@ import {
   InMemoryEmployeeRepository,
   InMemoryLocationKindRepository,
 } from "./fake-employees.js";
+import { InMemoryRoleRepository } from "./fake-roles.js";
 import { InMemoryScheduleRepository } from "./fake-schedule.js";
 
 export const TEST_SECRET = "test-secret-that-is-long-enough-1234567890";
@@ -81,6 +82,7 @@ export class InMemoryAuthRepository implements AuthRepository {
       "availability.manage",
       "schedule.manage",
       "schedule.read",
+      "roles.manage",
     ],
     planning_assistant: ["availability.manage", "schedule.read"],
   };
@@ -93,14 +95,6 @@ export class InMemoryAuthRepository implements AuthRepository {
     return [
       ...new Set([...(this.userPermissions.get(userId) ?? []), ...fromRoles]),
     ].sort();
-  }
-  async syncRole(userId: string, roleKey: string, shouldHave: boolean) {
-    const keys = this.userRoleKeys.get(userId) ?? new Set<string>();
-    this.userRoleKeys.set(userId, keys);
-    const had = keys.has(roleKey);
-    if (shouldHave) keys.add(roleKey);
-    else keys.delete(roleKey);
-    return had !== shouldHave;
   }
   async insertRefreshToken(t: NewRefreshToken) {
     this.refreshTokens.set(t.id, { ...t, revokedAt: null, replacedBy: null });
@@ -309,8 +303,6 @@ export function makeTestApp(
     databaseOk?: boolean;
     cookiePolicy?: CookiePolicy;
     corsOrigins?: string[];
-    plannerEmails?: string[];
-    planningAssistantEmails?: string[];
     today?: () => string;
   } = {},
 ) {
@@ -337,6 +329,7 @@ export function makeTestApp(
     availability,
     qualifications: catalogs.qualifications,
   });
+  const roles = new InMemoryRoleRepository(repository);
   const app = createApp({
     logger: pino({ level: "silent" }),
     buildInfo: { version: "1.2.3", commit: "abc123", startedAt: new Date() },
@@ -348,6 +341,7 @@ export function makeTestApp(
     catalogs,
     availability,
     schedule,
+    roles,
     today: opts.today,
     auth: {
       repository,
@@ -357,8 +351,6 @@ export function makeTestApp(
       webAppUrl: "http://web.test",
       cookiePolicy: opts.cookiePolicy ?? { secure: false, sameSite: "Lax" },
       corsOrigins: opts.corsOrigins ?? [],
-      plannerEmails: opts.plannerEmails ?? [],
-      planningAssistantEmails: opts.planningAssistantEmails ?? [],
       clientIp: () => "203.0.113.7",
     },
   });
@@ -374,5 +366,6 @@ export function makeTestApp(
     catalogs,
     availability,
     schedule,
+    roles,
   };
 }

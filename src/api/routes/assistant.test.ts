@@ -152,6 +152,9 @@ describe("Planungsassistenz may not", () => {
     ["PUT", () => `/location-kinds/${ID}`],
     ["POST", () => `/location-kinds/${ID}/deactivate`],
     ["GET", () => "/location-kinds/history"],
+    ["GET", () => "/roles/users"],
+    ["GET", () => "/roles/history"],
+    ["PUT", () => `/roles/users/${ID}`],
   ];
   it.each(forbidden)("%s %#", async (method, path) => {
     expect(

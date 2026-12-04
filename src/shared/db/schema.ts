@@ -35,6 +35,8 @@ export const users = pgTable("users", {
   email: text("email").notNull().unique(), // stored lowercased
   passwordHash: text("password_hash").notNull(),
   emailVerifiedAt: timestamp("email_verified_at", { withTimezone: true }),
+  /** Optimistic lock for this user's role set (4656b5b9, ADR-015). */
+  roleVersion: integer("role_version").notNull().default(1),
   ...timestamps,
 });
 
@@ -45,6 +47,8 @@ export const roles = pgTable(
     key: text("key").notNull().unique(),
     name: text("name").notNull(),
     isDefault: boolean("is_default").notNull().default(false),
+    /** Shown on the roles screen and assignable there (4656b5b9). */
+    assignable: boolean("assignable").notNull().default(false),
     ...timestamps,
   },
   (t) => [

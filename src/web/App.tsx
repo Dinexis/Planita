@@ -14,6 +14,7 @@ import { LocationFormPage } from "@/pages/locations/LocationFormPage";
 import { LocationListPage } from "@/pages/locations/LocationListPage";
 import { StaffingFormPage } from "@/pages/locations/StaffingFormPage";
 import { NotFoundPage } from "@/pages/NotFoundPage";
+import { RolesPage } from "@/pages/roles/RolesPage";
 import { SignupPage } from "@/pages/SignupPage";
 import { SchedulePage } from "@/pages/schedule/SchedulePage";
 import { VerifyEmailPage } from "@/pages/VerifyEmailPage";
@@ -134,6 +135,14 @@ export function App() {
               element={
                 <RequireAuth>
                   <SchedulePage />
+                </RequireAuth>
+              }
+            />
+            <Route
+              path="/rollen"
+              element={
+                <RequireAuth>
+                  <RolesPage />
                 </RequireAuth>
               }
             />

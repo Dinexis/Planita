@@ -146,6 +146,9 @@ export const AuditAction = z.enum([
   // closed days (9ebfc3d5), recorded on the location
   "day_closed",
   "day_reopened",
+  // role management (4656b5b9), recorded on the user (entity user_roles)
+  "role_granted",
+  "role_revoked",
 ]);
 export type AuditAction = z.infer<typeof AuditAction>;
 
