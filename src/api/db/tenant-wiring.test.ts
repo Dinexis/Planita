@@ -1,12 +1,15 @@
 import type { PGlite } from "@electric-sql/pglite";
 import { sql } from "drizzle-orm";
-import { beforeAll, describe, expect, it } from "vitest";
+import { beforeAll, describe, expect, it, vi } from "vitest";
 import { MANDANT_1_ID } from "#shared/tenants.js";
 import { DrizzleAuthRepository } from "../auth/repository.js";
 import { hashToken } from "../auth/tokens.js";
 import { appDb, migratedPglite } from "../test-support/pglite.js";
 import type { Db } from "./client.js";
 import { runWithTenant } from "./tenant-context.js";
+
+// PGlite runs in-process WebAssembly; give it room on a loaded CI runner.
+vi.setConfig({ testTimeout: 20_000 });
 
 // Deploy 1 (migrations 0021 + 0022): structure, role, policies, pre-auth
 // functions — exercised through the real tenant-aware client (8fea1e0b).

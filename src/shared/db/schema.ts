@@ -51,14 +51,14 @@ export const tenants = pgTable(
 );
 
 /**
- * Owning tenant. Defaults to Mandant 1 (MANDANT_1_ID in #shared/tenants) so
- * the previous app version keeps inserting while RLS is being prepared
- * (ADR-009); migration 0023 switches the default to the request's tenant.
+ * Owning tenant, filled from the request's tenant context (ADR-006). Without
+ * a context the default is null and the insert fails — never "some tenant".
+ * RLS (migration 0023) checks it against the same setting.
  */
 const tenantId = () =>
   uuid("tenant_id")
     .notNull()
-    .default(sql`'01a2414c-b7ca-763e-b610-d59f4be65120'::uuid`)
+    .default(sql`nullif(current_setting('app.tenant_id', true), '')::uuid`)
     .references(() => tenants.id);
 
 /** Target of composite foreign keys from other tables of the same tenant. */
