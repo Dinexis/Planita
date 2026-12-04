@@ -144,12 +144,12 @@ nicht zurücknimmt.
 Die API verschickt Bestätigungsmails über Resend, sobald in Railway beim
 Service `api` alle drei Variablen gesetzt sind:
 
-| Variable | Wert |
-|---|---|
-| `MAIL_PROVIDER` | `resend` |
-| `MAIL_API_KEY` | API-Key aus Resend (nur „Sending access“) |
-| `MAIL_FROM` | Absenderadresse auf einer in Resend verifizierten Domain |
-| `MAIL_FROM_NAME` | optional, Standard „Schichtplaner“ |
+| Variable         | Wert                                                     |
+| ---------------- | -------------------------------------------------------- |
+| `MAIL_PROVIDER`  | `resend`                                                 |
+| `MAIL_API_KEY`   | API-Key aus Resend (nur „Sending access“)                |
+| `MAIL_FROM`      | Absenderadresse auf einer in Resend verifizierten Domain |
+| `MAIL_FROM_NAME` | optional, Standard „Schichtplaner“                       |
 
 Fehlt eine davon, fällt die API auf das Log zurück und nennt beim Start, welche
 Variable fehlt (nur den Namen). Fehlversuche (Netzwerk, 429, 5xx) wiederholt
