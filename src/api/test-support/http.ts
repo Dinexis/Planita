@@ -1,3 +1,4 @@
+import { MANDANT_1_ID } from "#shared/tenants.js";
 import { signAccessToken } from "../auth/tokens.js";
 import { TEST_SECRET } from "./fakes.js";
 
@@ -7,7 +8,7 @@ export const ASSISTANT_ID = "01a1b4ea-7b22-7679-af8a-a22acdbb9003";
 
 export async function bearer(sub: string, permissions: string[]) {
   return {
-    Authorization: `Bearer ${await signAccessToken({ sub, permissions }, TEST_SECRET)}`,
+    Authorization: `Bearer ${await signAccessToken({ sub, tid: MANDANT_1_ID, permissions }, TEST_SECRET)}`,
   };
 }
 export const plannerAuth = () =>

@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { MANDANT_1_ID } from "#shared/tenants.js";
 import { TEST_SECRET } from "../test-support/fakes.js";
 import {
   hashToken,
@@ -8,15 +9,17 @@ import {
 } from "./tokens.js";
 
 const sub = "01a1b4ea-7b22-7679-af8a-a22acdbb9467";
+const tid = MANDANT_1_ID;
 
 describe("access tokens", () => {
   it("carries permissions, not roles", async () => {
     const token = await signAccessToken(
-      { sub, permissions: ["reference.read"] },
+      { sub, tid, permissions: ["reference.read"] },
       TEST_SECRET,
     );
     expect(await verifyAccessToken(token, TEST_SECRET)).toEqual({
       sub,
+      tid,
       permissions: ["reference.read"],
     });
     const payload = JSON.parse(
@@ -27,11 +30,14 @@ describe("access tokens", () => {
   });
 
   it("rejects a wrong secret, a tampered token and an expired token", async () => {
-    const token = await signAccessToken({ sub, permissions: [] }, TEST_SECRET);
+    const token = await signAccessToken(
+      { sub, tid, permissions: [] },
+      TEST_SECRET,
+    );
     expect(await verifyAccessToken(token, `${TEST_SECRET}x`)).toBeNull();
     expect(await verifyAccessToken(`${token}x`, TEST_SECRET)).toBeNull();
     const old = await signAccessToken(
-      { sub, permissions: [] },
+      { sub, tid, permissions: [] },
       TEST_SECRET,
       new Date(0),
     );

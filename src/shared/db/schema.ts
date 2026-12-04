@@ -6,6 +6,7 @@ import {
   boolean,
   check,
   date,
+  foreignKey,
   index,
   integer,
   jsonb,
@@ -13,6 +14,7 @@ import {
   primaryKey,
   text,
   timestamp,
+  unique,
   uniqueIndex,
   uuid,
 } from "drizzle-orm/pg-core";
@@ -30,21 +32,62 @@ const timestamps = {
     .$onUpdate(() => new Date()),
 };
 
-export const users = pgTable("users", {
-  id: id(),
-  email: text("email").notNull().unique(), // stored lowercased
-  passwordHash: text("password_hash").notNull(),
-  emailVerifiedAt: timestamp("email_verified_at", { withTimezone: true }),
-  /** Optimistic lock for this user's role set (4656b5b9, ADR-015). */
-  roleVersion: integer("role_version").notNull().default(1),
-  ...timestamps,
-});
+// --- Mandanten (ADR-006, story 8fea1e0b) ---------------------------------
+// Operator data: no tenant_id, no RLS. Every other business table carries
+// tenant_id; foreign keys between them are composite (tenant_id, …_id), so a
+// known ID of another tenant cannot be referenced (FK checks bypass RLS).
+export const tenants = pgTable(
+  "tenants",
+  {
+    id: id(),
+    name: text("name").notNull(),
+    status: text("status").notNull().default("active"),
+    version: integer("version").notNull().default(1),
+    ...timestamps,
+  },
+  (t) => [
+    check("tenants_status_check", sql`${t.status} in ('active', 'suspended')`),
+  ],
+);
+
+/**
+ * Owning tenant. Defaults to Mandant 1 (MANDANT_1_ID in #shared/tenants) so
+ * the previous app version keeps inserting while RLS is being prepared
+ * (ADR-009); migration 0023 switches the default to the request's tenant.
+ */
+const tenantId = () =>
+  uuid("tenant_id")
+    .notNull()
+    .default(sql`'01a2414c-b7ca-763e-b610-d59f4be65120'::uuid`)
+    .references(() => tenants.id);
+
+/** Target of composite foreign keys from other tables of the same tenant. */
+const tenantKey = (
+  name: string,
+  t: { tenantId: AnyPgColumn; id: AnyPgColumn },
+) => unique(`${name}_tenant_id_id_unique`).on(t.tenantId, t.id);
+
+export const users = pgTable(
+  "users",
+  {
+    id: id(),
+    tenantId: tenantId(),
+    email: text("email").notNull().unique(), // stored lowercased
+    passwordHash: text("password_hash").notNull(),
+    emailVerifiedAt: timestamp("email_verified_at", { withTimezone: true }),
+    /** Optimistic lock for this user's role set (4656b5b9, ADR-015). */
+    roleVersion: integer("role_version").notNull().default(1),
+    ...timestamps,
+  },
+  (t) => [tenantKey("users", t)],
+);
 
 export const roles = pgTable(
   "roles",
   {
     id: id(),
-    key: text("key").notNull().unique(),
+    tenantId: tenantId(),
+    key: text("key").notNull(),
     name: text("name").notNull(),
     isDefault: boolean("is_default").notNull().default(false),
     /** Shown on the roles screen and assignable there (4656b5b9). */
@@ -52,8 +95,10 @@ export const roles = pgTable(
     ...timestamps,
   },
   (t) => [
+    tenantKey("roles", t),
+    unique("roles_tenant_id_key_unique").on(t.tenantId, t.key),
     uniqueIndex("roles_single_default")
-      .on(t.isDefault)
+      .on(t.tenantId)
       .where(sql`${t.isDefault}`),
   ],
 );
@@ -68,29 +113,44 @@ export const permissions = pgTable("permissions", {
 export const rolePermissions = pgTable(
   "role_permissions",
   {
-    roleId: uuid("role_id")
-      .notNull()
-      .references(() => roles.id, { onDelete: "cascade" }),
+    tenantId: tenantId(),
+    roleId: uuid("role_id").notNull(),
     permissionId: uuid("permission_id")
       .notNull()
       .references(() => permissions.id, { onDelete: "cascade" }),
     ...timestamps,
   },
-  (t) => [primaryKey({ columns: [t.roleId, t.permissionId] })],
+  (t) => [
+    primaryKey({ columns: [t.roleId, t.permissionId] }),
+    foreignKey({
+      name: "role_permissions_role_fk",
+      columns: [t.tenantId, t.roleId],
+      foreignColumns: [roles.tenantId, roles.id],
+    }).onDelete("cascade"),
+  ],
 );
 
 export const userRoles = pgTable(
   "user_roles",
   {
-    userId: uuid("user_id")
-      .notNull()
-      .references(() => users.id, { onDelete: "cascade" }),
-    roleId: uuid("role_id")
-      .notNull()
-      .references(() => roles.id, { onDelete: "restrict" }),
+    tenantId: tenantId(),
+    userId: uuid("user_id").notNull(),
+    roleId: uuid("role_id").notNull(),
     ...timestamps,
   },
-  (t) => [primaryKey({ columns: [t.userId, t.roleId] })],
+  (t) => [
+    primaryKey({ columns: [t.userId, t.roleId] }),
+    foreignKey({
+      name: "user_roles_user_fk",
+      columns: [t.tenantId, t.userId],
+      foreignColumns: [users.tenantId, users.id],
+    }).onDelete("cascade"),
+    foreignKey({
+      name: "user_roles_role_fk",
+      columns: [t.tenantId, t.roleId],
+      foreignColumns: [roles.tenantId, roles.id],
+    }).onDelete("restrict"),
+  ],
 );
 
 export const refreshTokens = pgTable(
@@ -141,13 +201,18 @@ export const locationKinds = pgTable(
   "location_kinds",
   {
     id: id(),
+    tenantId: tenantId(),
     name: text("name").notNull(),
     active: boolean("active").notNull().default(true),
     version: integer("version").notNull().default(1),
     ...timestamps,
   },
   (t) => [
-    uniqueIndex("location_kinds_name_lower_idx").on(sql`lower(${t.name})`),
+    tenantKey("location_kinds", t),
+    uniqueIndex("location_kinds_name_lower_idx").on(
+      t.tenantId,
+      sql`lower(${t.name})`,
+    ),
   ],
 );
 
@@ -155,10 +220,9 @@ export const locations = pgTable(
   "locations",
   {
     id: id(),
+    tenantId: tenantId(),
     name: text("name").notNull(),
-    kindId: uuid("kind_id")
-      .notNull()
-      .references(() => locationKinds.id),
+    kindId: uuid("kind_id").notNull(),
     openingHours: jsonb("opening_hours")
       .$type<StoredTimeRange[]>()
       .notNull()
@@ -167,7 +231,18 @@ export const locations = pgTable(
     version: integer("version").notNull().default(1),
     ...timestamps,
   },
-  (t) => [uniqueIndex("locations_name_lower_idx").on(sql`lower(${t.name})`)],
+  (t) => [
+    tenantKey("locations", t),
+    uniqueIndex("locations_name_lower_idx").on(
+      t.tenantId,
+      sql`lower(${t.name})`,
+    ),
+    foreignKey({
+      name: "locations_kind_fk",
+      columns: [t.tenantId, t.kindId],
+      foreignColumns: [locationKinds.tenantId, locationKinds.id],
+    }),
+  ],
 );
 
 // --- Central audit log (ADR-015) — append-only -----------------------------
@@ -175,6 +250,7 @@ export const auditEvents = pgTable(
   "audit_events",
   {
     id: id(),
+    tenantId: tenantId(),
     entityType: text("entity_type").notNull(),
     entityId: uuid("entity_id").notNull(),
     action: text("action").notNull(),
@@ -191,6 +267,7 @@ export const auditEvents = pgTable(
     ...timestamps,
   },
   (t) => [
+    index("audit_events_tenant_idx").on(t.tenantId),
     index("audit_events_entity_idx").on(
       t.entityType,
       t.entityId,
@@ -210,17 +287,26 @@ export type StoredStaffingWindow = {
   qualifications?: { qualificationId: string; min: number }[];
 };
 
-export const locationStaffing = pgTable("location_staffing", {
-  locationId: uuid("location_id")
-    .primaryKey()
-    .references(() => locations.id, { onDelete: "cascade" }),
-  windows: jsonb("windows")
-    .$type<StoredStaffingWindow[]>()
-    .notNull()
-    .default([]),
-  version: integer("version").notNull().default(1),
-  ...timestamps,
-});
+export const locationStaffing = pgTable(
+  "location_staffing",
+  {
+    tenantId: tenantId(),
+    locationId: uuid("location_id").primaryKey(),
+    windows: jsonb("windows")
+      .$type<StoredStaffingWindow[]>()
+      .notNull()
+      .default([]),
+    version: integer("version").notNull().default(1),
+    ...timestamps,
+  },
+  (t) => [
+    foreignKey({
+      name: "location_staffing_location_fk",
+      columns: [t.tenantId, t.locationId],
+      foreignColumns: [locations.tenantId, locations.id],
+    }).onDelete("cascade"),
+  ],
+);
 
 // --- Auswahllisten for employee profiles ------------------------------------
 // Entries are never deleted, only deactivated; names unique per list
@@ -229,6 +315,7 @@ export const contractTypes = pgTable(
   "contract_types",
   {
     id: id(),
+    tenantId: tenantId(),
     name: text("name").notNull(),
     weeklyMinutes: integer("weekly_minutes").notNull(),
     typicalShiftMinutes: integer("typical_shift_minutes"),
@@ -242,7 +329,11 @@ export const contractTypes = pgTable(
     ...timestamps,
   },
   (t) => [
-    uniqueIndex("contract_types_name_lower_idx").on(sql`lower(${t.name})`),
+    tenantKey("contract_types", t),
+    uniqueIndex("contract_types_name_lower_idx").on(
+      t.tenantId,
+      sql`lower(${t.name})`,
+    ),
   ],
 );
 
@@ -250,13 +341,18 @@ export const qualifications = pgTable(
   "qualifications",
   {
     id: id(),
+    tenantId: tenantId(),
     name: text("name").notNull(),
     active: boolean("active").notNull().default(true),
     version: integer("version").notNull().default(1),
     ...timestamps,
   },
   (t) => [
-    uniqueIndex("qualifications_name_lower_idx").on(sql`lower(${t.name})`),
+    tenantKey("qualifications", t),
+    uniqueIndex("qualifications_name_lower_idx").on(
+      t.tenantId,
+      sql`lower(${t.name})`,
+    ),
   ],
 );
 
@@ -264,13 +360,18 @@ export const systemAccesses = pgTable(
   "system_accesses",
   {
     id: id(),
+    tenantId: tenantId(),
     name: text("name").notNull(),
     active: boolean("active").notNull().default(true),
     version: integer("version").notNull().default(1),
     ...timestamps,
   },
   (t) => [
-    uniqueIndex("system_accesses_name_lower_idx").on(sql`lower(${t.name})`),
+    tenantKey("system_accesses", t),
+    uniqueIndex("system_accesses_name_lower_idx").on(
+      t.tenantId,
+      sql`lower(${t.name})`,
+    ),
   ],
 );
 
@@ -280,14 +381,13 @@ export const employees = pgTable(
   "employees",
   {
     id: id(),
+    tenantId: tenantId(),
     firstName: text("first_name").notNull(),
     lastName: text("last_name").notNull(),
     personnelNo: text("personnel_no"),
     mobile: text("mobile"),
     email: text("email"),
-    contractTypeId: uuid("contract_type_id")
-      .notNull()
-      .references(() => contractTypes.id),
+    contractTypeId: uuid("contract_type_id").notNull(),
     weeklyMinutesOverride: integer("weekly_minutes_override"),
     isFloater: boolean("is_floater").notNull().default(false),
     // dc6c6578: 'all_except_blocked' (blocks per location) | 'only_selected' (releases per location)
@@ -299,6 +399,12 @@ export const employees = pgTable(
     ...timestamps,
   },
   (t) => [
+    tenantKey("employees", t),
+    foreignKey({
+      name: "employees_contract_type_fk",
+      columns: [t.tenantId, t.contractTypeId],
+      foreignColumns: [contractTypes.tenantId, contractTypes.id],
+    }),
     index("employees_name_idx").on(t.lastName, t.firstName),
     index("employees_contract_type_idx").on(t.contractTypeId),
     check(
@@ -311,44 +417,69 @@ export const employees = pgTable(
 export const employeeQualifications = pgTable(
   "employee_qualifications",
   {
-    employeeId: uuid("employee_id")
-      .notNull()
-      .references(() => employees.id, { onDelete: "cascade" }),
-    qualificationId: uuid("qualification_id")
-      .notNull()
-      .references(() => qualifications.id),
+    tenantId: tenantId(),
+    employeeId: uuid("employee_id").notNull(),
+    qualificationId: uuid("qualification_id").notNull(),
   },
-  (t) => [primaryKey({ columns: [t.employeeId, t.qualificationId] })],
+  (t) => [
+    primaryKey({ columns: [t.employeeId, t.qualificationId] }),
+    foreignKey({
+      name: "employee_qualifications_employee_fk",
+      columns: [t.tenantId, t.employeeId],
+      foreignColumns: [employees.tenantId, employees.id],
+    }).onDelete("cascade"),
+    foreignKey({
+      name: "employee_qualifications_qualification_fk",
+      columns: [t.tenantId, t.qualificationId],
+      foreignColumns: [qualifications.tenantId, qualifications.id],
+    }),
+  ],
 );
 
 export const employeeSystemAccesses = pgTable(
   "employee_system_accesses",
   {
-    employeeId: uuid("employee_id")
-      .notNull()
-      .references(() => employees.id, { onDelete: "cascade" }),
-    systemAccessId: uuid("system_access_id")
-      .notNull()
-      .references(() => systemAccesses.id),
+    tenantId: tenantId(),
+    employeeId: uuid("employee_id").notNull(),
+    systemAccessId: uuid("system_access_id").notNull(),
   },
-  (t) => [primaryKey({ columns: [t.employeeId, t.systemAccessId] })],
+  (t) => [
+    primaryKey({ columns: [t.employeeId, t.systemAccessId] }),
+    foreignKey({
+      name: "employee_system_accesses_employee_fk",
+      columns: [t.tenantId, t.employeeId],
+      foreignColumns: [employees.tenantId, employees.id],
+    }).onDelete("cascade"),
+    foreignKey({
+      name: "employee_system_accesses_access_fk",
+      columns: [t.tenantId, t.systemAccessId],
+      foreignColumns: [systemAccesses.tenantId, systemAccesses.id],
+    }),
+  ],
 );
 
 export const employeeLocations = pgTable(
   "employee_locations",
   {
-    employeeId: uuid("employee_id")
-      .notNull()
-      .references(() => employees.id, { onDelete: "cascade" }),
-    locationId: uuid("location_id")
-      .notNull()
-      .references(() => locations.id, { onDelete: "cascade" }),
+    tenantId: tenantId(),
+    employeeId: uuid("employee_id").notNull(),
+    locationId: uuid("location_id").notNull(),
     trained: boolean("trained").notNull(),
     preference: text("preference").notNull(),
     released: boolean("released").notNull().default(false),
   },
   (t) => [
     primaryKey({ columns: [t.employeeId, t.locationId] }),
+    foreignKey({
+      name: "employee_locations_employee_fk",
+      columns: [t.tenantId, t.employeeId],
+      foreignColumns: [employees.tenantId, employees.id],
+    }).onDelete("cascade"),
+    foreignKey({
+      name: "employee_locations_location_fk",
+      columns: [t.tenantId, t.locationId],
+      foreignColumns: [locations.tenantId, locations.id],
+    }).onDelete("cascade"),
     check(
       "employee_locations_preference_check",
       sql`${t.preference} in ('preferred', 'neutral', 'blocked')`,
@@ -363,9 +494,8 @@ export const absences = pgTable(
   "absences",
   {
     id: id(),
-    employeeId: uuid("employee_id")
-      .notNull()
-      .references(() => employees.id, { onDelete: "cascade" }),
+    tenantId: tenantId(),
+    employeeId: uuid("employee_id").notNull(),
     kind: text("kind").notNull(),
     startDate: date("start_date", { mode: "string" }).notNull(),
     endDate: date("end_date", { mode: "string" }).notNull(),
@@ -376,6 +506,11 @@ export const absences = pgTable(
     ...timestamps,
   },
   (t) => [
+    foreignKey({
+      name: "absences_employee_fk",
+      columns: [t.tenantId, t.employeeId],
+      foreignColumns: [employees.tenantId, employees.id],
+    }).onDelete("cascade"),
     index("absences_employee_idx").on(t.employeeId, t.startDate),
     index("absences_range_idx").on(t.startDate, t.endDate),
     check(
@@ -394,9 +529,8 @@ export const availabilityRules = pgTable(
   "availability_rules",
   {
     id: id(),
-    employeeId: uuid("employee_id")
-      .notNull()
-      .references(() => employees.id, { onDelete: "cascade" }),
+    tenantId: tenantId(),
+    employeeId: uuid("employee_id").notNull(),
     weekdays: text("weekdays").array().notNull(),
     startTime: text("start_time"),
     endTime: text("end_time"),
@@ -404,6 +538,11 @@ export const availabilityRules = pgTable(
     ...timestamps,
   },
   (t) => [
+    foreignKey({
+      name: "availability_rules_employee_fk",
+      columns: [t.tenantId, t.employeeId],
+      foreignColumns: [employees.tenantId, employees.id],
+    }).onDelete("cascade"),
     index("availability_rules_employee_idx").on(t.employeeId),
     check(
       "availability_rules_weekdays_check",
@@ -425,19 +564,16 @@ export const shiftAssignments = pgTable(
   "shift_assignments",
   {
     id: id(),
-    locationId: uuid("location_id")
-      .notNull()
-      .references(() => locations.id),
-    employeeId: uuid("employee_id")
-      .notNull()
-      .references(() => employees.id),
+    tenantId: tenantId(),
+    locationId: uuid("location_id").notNull(),
+    employeeId: uuid("employee_id").notNull(),
     date: date("date", { mode: "string" }).notNull(),
     startTime: text("start_time").notNull(),
     endTime: text("end_time").notNull(),
     shiftStart: text("shift_start").notNull(),
     shiftEnd: text("shift_end").notNull(),
     /** Set when the row was created by a week copy (Teil 3); undo removes these. */
-    copyId: uuid("copy_id").references((): AnyPgColumn => scheduleCopies.id),
+    copyId: uuid("copy_id"),
     version: integer("version").notNull().default(1),
     createdBy: uuid("created_by").references(() => users.id, {
       onDelete: "set null",
@@ -445,6 +581,22 @@ export const shiftAssignments = pgTable(
     ...timestamps,
   },
   (t) => [
+    foreignKey({
+      name: "shift_assignments_location_fk",
+      columns: [t.tenantId, t.locationId],
+      foreignColumns: [locations.tenantId, locations.id],
+    }),
+    foreignKey({
+      name: "shift_assignments_employee_fk",
+      columns: [t.tenantId, t.employeeId],
+      foreignColumns: [employees.tenantId, employees.id],
+    }),
+    // MATCH SIMPLE: rows without copy_id are not checked.
+    foreignKey({
+      name: "shift_assignments_copy_fk",
+      columns: [t.tenantId, t.copyId],
+      foreignColumns: [scheduleCopies.tenantId, scheduleCopies.id],
+    }),
     index("shift_assignments_date_location_idx").on(t.date, t.locationId),
     index("shift_assignments_employee_date_idx").on(t.employeeId, t.date),
     index("shift_assignments_copy_idx").on(t.copyId),
@@ -462,9 +614,8 @@ export const shiftOverrides = pgTable(
   "shift_overrides",
   {
     id: id(),
-    locationId: uuid("location_id")
-      .notNull()
-      .references(() => locations.id),
+    tenantId: tenantId(),
+    locationId: uuid("location_id").notNull(),
     date: date("date", { mode: "string" }).notNull(),
     kind: text("kind").notNull(),
     baseStart: text("base_start"),
@@ -481,6 +632,11 @@ export const shiftOverrides = pgTable(
     ...timestamps,
   },
   (t) => [
+    foreignKey({
+      name: "shift_overrides_location_fk",
+      columns: [t.tenantId, t.locationId],
+      foreignColumns: [locations.tenantId, locations.id],
+    }),
     index("shift_overrides_location_date_idx").on(t.locationId, t.date),
     uniqueIndex("shift_overrides_closed_unique_idx")
       .on(t.locationId, t.date)
@@ -512,6 +668,7 @@ export const scheduleCopies = pgTable(
   "schedule_copies",
   {
     id: id(),
+    tenantId: tenantId(),
     sourceStart: date("source_start", { mode: "string" }).notNull(),
     targetStarts: jsonb("target_starts").$type<string[]>().notNull(),
     locationIds: jsonb("location_ids").$type<string[]>().notNull(),
@@ -526,7 +683,10 @@ export const scheduleCopies = pgTable(
     }),
     ...timestamps,
   },
-  (t) => [index("schedule_copies_created_idx").on(t.createdAt.desc())],
+  (t) => [
+    tenantKey("schedule_copies", t),
+    index("schedule_copies_created_idx").on(t.createdAt.desc()),
+  ],
 );
 
 // --- Veröffentlichen (f06c5243): snapshot of one week, all active locations ------
@@ -534,7 +694,8 @@ export const scheduleCopies = pgTable(
 export const schedulePublications = pgTable(
   "schedule_publications",
   {
-    weekStart: date("week_start", { mode: "string" }).primaryKey(),
+    tenantId: tenantId(),
+    weekStart: date("week_start", { mode: "string" }).notNull(),
     snapshot: jsonb("snapshot").notNull(),
     publishedBy: uuid("published_by").references(() => users.id, {
       onDelete: "set null",
@@ -546,9 +707,23 @@ export const schedulePublications = pgTable(
     ...timestamps,
   },
   (t) => [
+    primaryKey({ columns: [t.tenantId, t.weekStart] }),
     check(
       "schedule_publications_monday_check",
       sql`extract(isodow from ${t.weekStart}) = 1`,
     ),
   ],
 );
+
+// --- Mandanten-Einstellungen (AC5, 8fea1e0b) --------------------------------
+// One row per tenant, validated by TenantSettings in #shared/tenants. One jsonb
+// value so version check and audit stay a single statement (ADR-015).
+export const tenantSettings = pgTable("tenant_settings", {
+  tenantId: tenantId().primaryKey(),
+  settings: jsonb("settings")
+    .$type<Record<string, unknown>>()
+    .notNull()
+    .default({}),
+  version: integer("version").notNull().default(1),
+  ...timestamps,
+});

@@ -1,8 +1,9 @@
 import { describe, expect, it } from "vitest";
 import { TokenResponse } from "#shared/auth.js";
+import { MANDANT_1_ID } from "#shared/tenants.js";
 import { type CookiePolicy, cookiePolicy } from "../auth/cookies.js";
 import { hashPassword } from "../auth/password.js";
-import { makeTestApp } from "../test-support/fakes.js";
+import { makeTestApp, TEST_SECRET } from "../test-support/fakes.js";
 
 const json = (body: unknown, headers: Record<string, string> = {}) => ({
   method: "POST",
@@ -347,6 +348,8 @@ describe("cookie attributes per environment", () => {
       email: "ada@example.org",
       passwordHash: await hashPassword(PASSWORD),
       emailVerifiedAt: new Date(),
+      tenantId: MANDANT_1_ID,
+      tenantStatus: "active" as const,
     };
     ctx.repository.users.set(user.id, user);
     const set = (await login(ctx)).headers.get("set-cookie") ?? "";
@@ -403,5 +406,56 @@ describe("CORS", () => {
       headers: { Origin: "https://evil.example" },
     });
     expect(evil.headers.get("access-control-allow-origin")).toBeNull();
+  });
+});
+
+describe("tenants (8fea1e0b)", () => {
+  const SUB = "01a1b4ea-7b22-7679-af8a-a22acdbb9467";
+  const payloadOf = (token: string) =>
+    JSON.parse(Buffer.from(token.split(".")[1] ?? "", "base64url").toString());
+
+  it("signup lands in Mandant 1 and the access token carries the tenant", async () => {
+    const ctx = makeTestApp();
+    await signupAndVerify(ctx);
+    const user = await ctx.repository.findUserByEmail("ada@example.org");
+    expect(user?.tenantId).toBe(MANDANT_1_ID);
+    const body = TokenResponse.parse(await (await login(ctx)).json());
+    expect(payloadOf(body.accessToken).tid).toBe(MANDANT_1_ID);
+  });
+
+  it("rejects an access token without tenant — the client then refreshes", async () => {
+    const ctx = makeTestApp();
+    const { sign } = await import("hono/jwt");
+    const iat = Math.floor(Date.now() / 1000);
+    const legacy = await sign(
+      { sub: SUB, permissions: [], iss: "schichtplaner", iat, exp: iat + 900 },
+      TEST_SECRET,
+      "HS256",
+    );
+    const res = await ctx.app.request("/me", {
+      headers: { Authorization: `Bearer ${legacy}` },
+    });
+    expect(res.status).toBe(401);
+  });
+
+  it("refuses login and refresh while the tenant is suspended", async () => {
+    const ctx = makeTestApp();
+    await signupAndVerify(ctx);
+    const loggedIn = await login(ctx);
+    const cookie = `rt=${cookieValue(loggedIn)}`;
+    const user = await ctx.repository.findUserByEmail("ada@example.org");
+    if (user) user.tenantStatus = "suspended";
+
+    const denied = await login(ctx);
+    expect(denied.status).toBe(403);
+    expect(await denied.json()).toMatchObject({ error: "tenant_suspended" });
+
+    const refresh = await ctx.app.request("/auth/refresh", {
+      method: "POST",
+      headers: { cookie },
+    });
+    expect(refresh.status).toBe(403);
+    expect(await refresh.json()).toMatchObject({ error: "tenant_suspended" });
+    expect(cookieValue(refresh)).toBe("");
   });
 });

@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it } from "vitest";
+import { MANDANT_1_ID } from "#shared/tenants.js";
 import { hashPassword } from "../auth/password.js";
 import { verifyAccessToken } from "../auth/tokens.js";
 import { ROLE_IDS } from "../test-support/fake-roles.js";
@@ -28,6 +29,8 @@ async function addUser(id: string, email: string, roleKeys: string[]) {
     email,
     passwordHash: await hashPassword(PW),
     emailVerifiedAt: new Date(),
+    tenantId: MANDANT_1_ID,
+    tenantStatus: "active",
   });
   ctx.repository.userRoleKeys.set(id, new Set(roleKeys));
 }

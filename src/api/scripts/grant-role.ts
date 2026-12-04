@@ -2,15 +2,19 @@
 // e.g. for a fresh environment or when nobody may assign roles any more.
 // Allowed in production on purpose — it is the only way back in.
 //
-//   npm run roles:grant -- <email> <roleKey>                  (local, .env)
-//   node dist/api/scripts/grant-role.js <email> <roleKey>     (Railway image)
+//   npm run roles:grant -- <email> <roleKey> [--tenant <uuid>]                (local, .env)
+//   node dist/api/scripts/grant-role.js <email> <roleKey> [--tenant <uuid>]   (Railway image)
+//
+// --tenant defaults to Mandant 1. Runs as the app role inside that tenant
+// (ADR-006), so it only finds users and roles of that tenant.
 //
 // Prints the user id only, never the email (ADR-013).
-import { neon } from "@neondatabase/serverless";
 import { sql } from "drizzle-orm";
-import { drizzle } from "drizzle-orm/neon-http";
 import { v7 as uuidv7 } from "uuid";
 import { z } from "zod";
+import { createDb } from "../db/client.js";
+import { runWithTenant } from "../db/tenant-context.js";
+import { tenantArg } from "./tenant-arg.js";
 
 const Url = z
   .string({ error: "DATABASE_URL is required" })
@@ -18,20 +22,24 @@ const Url = z
     error: "DATABASE_URL must be postgres:// or postgresql://",
   });
 const url = Url.safeParse(process.env.DATABASE_URL);
-const [email, roleKey] = process.argv.slice(2);
+const args = process.argv.slice(2);
+const [email, roleKey] = args.filter(
+  (a, i) => a !== "--tenant" && args[i - 1] !== "--tenant",
+);
 if (!url.success || !email || !roleKey) {
   process.stderr.write(
-    `${url.success ? "" : `${url.error.issues[0]?.message}\n`}usage: grant-role <email> <roleKey>\n`,
+    `${url.success ? "" : `${url.error.issues[0]?.message}\n`}usage: grant-role <email> <roleKey> [--tenant <uuid>]\n`,
   );
   process.exit(1);
 }
 
-const db = drizzle(neon(url.data));
-const result = await db.execute<{
-  user_id: string | null;
-  role_ok: boolean;
-  granted: boolean;
-}>(sql`
+const { db } = createDb(url.data);
+const result = await runWithTenant(tenantArg(args), () =>
+  db.execute<{
+    user_id: string | null;
+    role_ok: boolean;
+    granted: boolean;
+  }>(sql`
   with
   u as (select id from users where email = ${email.trim().toLowerCase()}),
   r as (select id, name from roles where key = ${roleKey} and assignable),
@@ -56,7 +64,8 @@ const result = await db.execute<{
   select (select id from u) as user_id,
          exists (select 1 from r) as role_ok,
          exists (select 1 from audit) as granted
-`);
+`),
+);
 const row = result.rows[0];
 if (!row?.user_id) {
   process.stderr.write("no user with this email\n");

@@ -1,6 +1,11 @@
 import type { Logger } from "pino";
 
-export type AuthContext = { userId: string; permissions: readonly string[] };
+export type AuthContext = {
+  userId: string;
+  /** From the token's `tid`; DB access of the request runs in it (ADR-006). */
+  tenantId: string;
+  permissions: readonly string[];
+};
 
 /** Hono environment shared by all routes. */
 export type AppEnv = {

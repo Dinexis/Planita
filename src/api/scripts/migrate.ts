@@ -1,9 +1,8 @@
 // Pre-deploy migration (ADR-014): runs in the production image, where
 // drizzle-kit (a devDependency) is not installed. Forward-only (ADR-004).
-import { neon } from "@neondatabase/serverless";
-import { drizzle } from "drizzle-orm/neon-http";
 import { migrate } from "drizzle-orm/neon-http/migrator";
 import { z } from "zod";
+import { createOwnerDb } from "../db/client.js";
 
 const Url = z
   .string({ error: "DATABASE_URL_UNPOOLED or DATABASE_URL is required" })
@@ -22,7 +21,8 @@ if (!parsed.success) {
 
 const started = Date.now();
 try {
-  await migrate(drizzle(neon(parsed.data)), {
+  // Owner connection: migrations create roles, policies and functions (ADR-006).
+  await migrate(createOwnerDb(parsed.data), {
     migrationsFolder: new URL("../../../drizzle", import.meta.url).pathname,
   });
   process.stdout.write(
