@@ -139,6 +139,24 @@ Vorher prüfen, dass der Commit auf Staging läuft. Migrationen müssen mit der
 vorherigen App-Version kompatibel sein (ADR-009), weil ein Rollback das Schema
 nicht zurücknimmt.
 
+## Bestätigungsmails (Resend)
+
+Die API verschickt Bestätigungsmails über Resend, sobald in Railway beim
+Service `api` alle drei Variablen gesetzt sind:
+
+| Variable | Wert |
+|---|---|
+| `MAIL_PROVIDER` | `resend` |
+| `MAIL_API_KEY` | API-Key aus Resend (nur „Sending access“) |
+| `MAIL_FROM` | Absenderadresse auf einer in Resend verifizierten Domain |
+| `MAIL_FROM_NAME` | optional, Standard „Schichtplaner“ |
+
+Fehlt eine davon, fällt die API auf das Log zurück und nennt beim Start, welche
+Variable fehlt (nur den Namen). Fehlversuche (Netzwerk, 429, 5xx) wiederholt
+sie bis zu viermal; aufgegebene Mails stehen als `mail delivery failed` im Log,
+ohne Empfänger und Link. Klick- und Öffnungs-Tracking in Resend für die Domain
+ausgeschaltet lassen.
+
 ## Rollback
 
 In Railway beim Service → **Deployments** → älteres Deployment → **Redeploy**.

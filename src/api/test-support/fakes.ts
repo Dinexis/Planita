@@ -66,6 +66,23 @@ export class InMemoryAuthRepository implements AuthRepository {
       usedAt: null,
     });
   }
+  async replaceVerificationToken(
+    userId: string,
+    token: { id: string; tokenHash: string; expiresAt: Date },
+  ) {
+    const user = this.users.get(userId);
+    if (!user || user.emailVerifiedAt) return false;
+    const now = new Date();
+    for (const v of this.verifications.values())
+      if (v.userId === userId && !v.usedAt && v.expiresAt > now)
+        v.expiresAt = now;
+    this.verifications.set(token.tokenHash, {
+      userId,
+      expiresAt: token.expiresAt,
+      usedAt: null,
+    });
+    return true;
+  }
   async consumeVerificationToken(tokenHash: string) {
     const v = this.verifications.get(tokenHash);
     if (!v || v.usedAt || v.expiresAt.getTime() <= Date.now()) return null;

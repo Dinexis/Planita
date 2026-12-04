@@ -1,9 +1,16 @@
 import type { Logger } from "pino";
 
-export type Mail = { to: string; subject: string; text: string; link?: string };
+export type Mail = {
+  to: string;
+  subject: string;
+  text: string;
+  html?: string;
+  link?: string;
+};
 
 export interface Mailer {
   readonly kind: "console" | "provider";
+  /** Resolves once the mail is queued; delivery (with retries) runs in the background. */
   send(mail: Mail): Promise<void>;
 }
 

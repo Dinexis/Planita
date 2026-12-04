@@ -28,6 +28,7 @@ describe("parseEnv", () => {
       CORS_ORIGINS: [],
       COOKIE_SAMESITE: "lax",
       HOST: "::",
+      MAIL_FROM_NAME: "Schichtplaner",
     });
   });
 
@@ -96,5 +97,30 @@ describe("parseEnv", () => {
     });
     expect(env).not.toHaveProperty("PLANNER_EMAILS");
     expect(env).not.toHaveProperty("PLANNING_ASSISTANT_EMAILS");
+  });
+
+  it("parses the mail variables; empty counts as unset (84826ba9)", () => {
+    const env = parseEnv({
+      ...BASE,
+      MAIL_PROVIDER: "resend",
+      MAIL_API_KEY: "re_x",
+      MAIL_FROM: "noreply@mail.test",
+    });
+    expect(env).toMatchObject({
+      MAIL_PROVIDER: "resend",
+      MAIL_API_KEY: "re_x",
+      MAIL_FROM: "noreply@mail.test",
+      MAIL_FROM_NAME: "Schichtplaner",
+    });
+    expect(
+      parseEnv({ ...BASE, MAIL_API_KEY: "" }).MAIL_API_KEY,
+    ).toBeUndefined();
+    const error = errorOf(() =>
+      parseEnv({ ...BASE, MAIL_PROVIDER: "brevo", MAIL_FROM: "nope" }),
+    );
+    expect(error.issues.map((i) => i.variable).sort()).toEqual([
+      "MAIL_FROM",
+      "MAIL_PROVIDER",
+    ]);
   });
 });

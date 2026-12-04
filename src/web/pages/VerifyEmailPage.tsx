@@ -50,8 +50,11 @@ export function VerifyEmailPage() {
             <Alert variant="destructive">
               <AlertTitle>Link ungültig oder abgelaufen</AlertTitle>
               <AlertDescription>
-                Der Bestätigungslink funktioniert nicht mehr. Registriere dich
-                bitte erneut.
+                Der Bestätigungslink funktioniert nicht mehr.{" "}
+                <Link to="/login" className="underline underline-offset-4">
+                  Melde dich an
+                </Link>{" "}
+                – dort kannst du einen neuen Link anfordern.
               </AlertDescription>
             </Alert>
           )}

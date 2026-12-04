@@ -15,7 +15,7 @@ import { DrizzleEmployeeRepository } from "./employees/repository.js";
 import { loadEnv } from "./env.js";
 import { DrizzleLocationRepository } from "./locations/repository.js";
 import { createLogger } from "./logger.js";
-import { ConsoleMailer } from "./mail/mailer.js";
+import { createMailer } from "./mail/create-mailer.js";
 import { DrizzleRoleRepository } from "./roles/repository.js";
 import { DrizzleScheduleRepository } from "./schedule/repository.js";
 import { DrizzleStaffingRepository } from "./staffing/repository.js";
@@ -24,12 +24,19 @@ const env = loadEnv();
 const logger = createLogger(env);
 const buildInfo = getBuildInfo(env);
 const { db, ping } = createDb(env.DATABASE_URL);
-const mailer = new ConsoleMailer(logger);
+const { mailer, missing: missingMail } = createMailer(env, logger);
 
+if (mailer.kind === "console" && missingMail.length < 3) {
+  // Partly configured is almost always a typo — name what is missing (names only).
+  logger.warn(
+    { missing: missingMail },
+    "mail provider incomplete — falling back to console mailer",
+  );
+}
 if (env.NODE_ENV === "production" && mailer.kind === "console") {
   // ADR-005: don't abort, but make it impossible to miss.
   process.stderr.write(
-    "\n!!! WARNING: no mail provider configured — verification mails are only logged.\n" +
+    `\n!!! WARNING: no mail provider configured (missing: ${missingMail.join(", ")}) — verification mails are only logged.\n` +
       "!!! New users cannot verify their address until a provider is set up.\n\n",
   );
 }

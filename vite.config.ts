@@ -35,7 +35,7 @@ export default defineConfig({
     // frontend's own source modules under src/web/auth/ and send them to the API.
     proxy: {
       "^/(health|me|reference)(\\?.*)?$": api,
-      "^/auth/(signup|verify-email|login|refresh|logout)(\\?.*)?$": api,
+      "^/auth/(signup|resend-verification|verify-email|login|refresh|logout)(\\?.*)?$": api,
       // Pages live under /standorte, the API under /locations — no collision.
       "^/(locations|location-kinds)(/.*)?(\\?.*)?$": api,
       // Page /rollen, API /roles (4656b5b9).

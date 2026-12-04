@@ -21,6 +21,11 @@ export const LoginRequest = z.object({
 });
 export type LoginRequest = z.infer<typeof LoginRequest>;
 
+export const ResendVerificationRequest = z.object({ email: Email });
+export type ResendVerificationRequest = z.infer<
+  typeof ResendVerificationRequest
+>;
+
 export const TokenResponse = z.object({
   accessToken: z.string(),
   expiresIn: z.number().int().positive(),

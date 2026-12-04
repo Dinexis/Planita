@@ -1,6 +1,10 @@
 import { z } from "zod";
 
 // Messages must never echo the value — connection strings carry passwords.
+// An empty variable counts as unset (Railway keeps empty values).
+const optional = <T extends z.ZodType>(schema: T) =>
+  z.preprocess((v) => (v === "" ? undefined : v), schema.optional());
+
 const postgresUrl = z
   .string({ error: "is required" })
   .refine((value) => /^postgres(ql)?:\/\/\S+$/.test(value), {
@@ -43,6 +47,11 @@ export const EnvSchema = z.object({
     .default("lax"),
   // Railway's private network is IPv6 — "::" accepts IPv4 and IPv6 (ADR-014).
   HOST: z.string().min(1).default("::"),
+  // Mail provider (story 84826ba9) — all three required, else ConsoleMailer.
+  MAIL_PROVIDER: optional(z.enum(["resend"], { error: 'must be "resend"' })),
+  MAIL_API_KEY: optional(z.string().min(1)),
+  MAIL_FROM: optional(z.email({ error: "must be an email address" })),
+  MAIL_FROM_NAME: z.string().min(1).default("Schichtplaner"),
   SEED_USER_EMAIL: z.email({ error: "must be an email address" }).optional(),
   SEED_USER_PASSWORD: z
     .string()

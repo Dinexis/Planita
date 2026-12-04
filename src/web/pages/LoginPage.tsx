@@ -1,5 +1,5 @@
 import { zodResolver } from "@hookform/resolvers/zod";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useForm } from "react-hook-form";
 import { Link, useNavigate } from "react-router";
 import type { z } from "zod";
@@ -10,7 +10,7 @@ import { PageShell } from "@/components/PageShell";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import { ApiError } from "@/lib/api";
+import { ApiError, apiFetch } from "@/lib/api";
 
 const MESSAGES: Record<string, string> = {
   invalid_credentials: "E-Mail oder Passwort falsch.",
@@ -19,10 +19,73 @@ const MESSAGES: Record<string, string> = {
   network_error: "Der Server ist nicht erreichbar.",
 };
 
+export const RESEND_SENT =
+  "Falls ein unbestätigtes Konto zu dieser Adresse existiert, haben wir dir einen neuen Link geschickt. Bitte schau auch im Spam-Ordner nach.";
+const RESEND_COOLDOWN_MS = 60_000;
+
+/** „Link erneut senden“ after email_not_verified (story 84826ba9). */
+function ResendVerification({ email }: { email: string }) {
+  const [status, setStatus] = useState<string | null>(null);
+  const [failed, setFailed] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [coolingDown, setCoolingDown] = useState(false);
+
+  useEffect(() => {
+    if (!coolingDown) return;
+    const timer = setTimeout(() => setCoolingDown(false), RESEND_COOLDOWN_MS);
+    return () => clearTimeout(timer);
+  }, [coolingDown]);
+
+  const resend = async () => {
+    setBusy(true);
+    setStatus(null);
+    try {
+      await apiFetch("/auth/resend-verification", {
+        method: "POST",
+        body: { email },
+      });
+      setFailed(false);
+      setStatus(RESEND_SENT);
+      setCoolingDown(true);
+    } catch (e) {
+      setFailed(true);
+      setStatus(
+        e instanceof ApiError && e.code === "rate_limited"
+          ? "Zu viele Versuche, bitte später erneut."
+          : "Der Link konnte nicht gesendet werden. Bitte erneut versuchen.",
+      );
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <div className="grid gap-2">
+      <Button
+        type="button"
+        variant="outline"
+        disabled={busy || coolingDown}
+        onClick={resend}
+      >
+        {busy ? "Wird gesendet …" : "Link erneut senden"}
+      </Button>
+      {status && (
+        <p
+          role="status"
+          className={failed ? "text-sm text-destructive" : "text-sm"}
+        >
+          {status}
+        </p>
+      )}
+    </div>
+  );
+}
+
 export function LoginPage() {
   const { login } = useAuth();
   const navigate = useNavigate();
   const [error, setError] = useState<string | null>(null);
+  const [unverified, setUnverified] = useState<string | null>(null);
   const form = useForm<
     z.input<typeof LoginRequest>,
     unknown,
@@ -35,10 +98,13 @@ export function LoginPage() {
 
   const onSubmit = form.handleSubmit(async ({ email, password }) => {
     setError(null);
+    setUnverified(null);
     try {
       await login(email, password);
       navigate("/");
     } catch (e) {
+      if (e instanceof ApiError && e.code === "email_not_verified")
+        setUnverified(email);
       setError(
         (e instanceof ApiError && MESSAGES[e.code]) ||
           "Anmeldung fehlgeschlagen. Bitte erneut versuchen.",
@@ -59,6 +125,7 @@ export function LoginPage() {
                 <AlertDescription>{error}</AlertDescription>
               </Alert>
             )}
+            {unverified && <ResendVerification email={unverified} />}
             <FormField
               id="email"
               label="E-Mail"

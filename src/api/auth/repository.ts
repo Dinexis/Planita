@@ -51,6 +51,14 @@ export interface AuthRepository {
   consumeVerificationToken(
     tokenHash: string,
   ): Promise<{ userId: string } | null>;
+  /**
+   * Invalidates the user's open verification tokens and stores a new one —
+   * only while the user is unverified. False if nothing was stored.
+   */
+  replaceVerificationToken(
+    userId: string,
+    token: { id: string; tokenHash: string; expiresAt: Date },
+  ): Promise<boolean>;
   getPermissions(userId: string): Promise<string[]>;
   insertRefreshToken(token: NewRefreshToken): Promise<void>;
   findRefreshToken(tokenHash: string): Promise<RefreshTokenRecord | null>;
@@ -134,6 +142,35 @@ export class DrizzleAuthRepository implements AuthRepository {
     `);
     const row = result.rows[0];
     return row ? { userId: row.id } : null;
+  }
+
+  async replaceVerificationToken(
+    userId: string,
+    token: { id: string; tokenHash: string; expiresAt: Date },
+  ) {
+    // One statement: all CTEs see the same snapshot and commit together.
+    const result = await this.db.execute<{ inserted: number }>(sql`
+      with target as (
+        select id from ${users}
+        where ${users.id} = ${userId}::uuid and email_verified_at is null
+      ),
+      expired as (
+        update ${emailVerificationTokens}
+        set expires_at = now(), updated_at = now()
+        where user_id in (select id from target)
+          and used_at is null and expires_at > now()
+        returning id
+      ),
+      ins as (
+        insert into ${emailVerificationTokens} (id, user_id, token_hash, expires_at)
+        select ${token.id}::uuid, id, ${token.tokenHash}, ${token.expiresAt.toISOString()}::timestamptz
+        from target
+        returning id
+      )
+      select (select count(*) from ins)::int as inserted,
+             (select count(*) from expired)::int as expired
+    `);
+    return Number(result.rows[0]?.inserted ?? 0) > 0;
   }
 
   async getPermissions(userId: string) {

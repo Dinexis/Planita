@@ -39,7 +39,7 @@ server {
     include /etc/nginx/api-proxy.conf;
   }
 
-  location ~ ^/auth/(signup|login|refresh|logout)$ {
+  location ~ ^/auth/(signup|resend-verification|login|refresh|logout)$ {
     proxy_pass $api_upstream;
     include /etc/nginx/api-proxy.conf;
   }

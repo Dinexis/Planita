@@ -1,5 +1,10 @@
 import { type Context, Hono } from "hono";
-import { LoginRequest, SignupRequest, TokenResponse } from "#shared/auth.js";
+import {
+  LoginRequest,
+  ResendVerificationRequest,
+  SignupRequest,
+  TokenResponse,
+} from "#shared/auth.js";
 import {
   type CookiePolicy,
   clearRefreshCookie,
@@ -56,6 +61,14 @@ export function authRoutes({ service, cookiePolicy, clientIp }: AuthRouteDeps) {
       );
     }
     return c.json({ status: "verified" }, 200);
+  });
+
+  // story 84826ba9 — same answer for every address (no account enumeration).
+  app.post("/resend-verification", async (c) => {
+    const parsed = await parseJson(c, ResendVerificationRequest);
+    if ("response" in parsed) return parsed.response;
+    await service.resendVerification(parsed.data.email, clientIp(c));
+    return c.json({ status: "sent_if_applicable" }, 202);
   });
 
   app.post("/login", async (c) => {

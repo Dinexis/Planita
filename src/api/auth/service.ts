@@ -1,6 +1,7 @@
 import type { Logger } from "pino";
 import { v7 as uuidv7 } from "uuid";
 import type { Mailer } from "../mail/mailer.js";
+import { verificationMail } from "../mail/templates.js";
 import { getDummyHash, hashPassword, verifyPassword } from "./password.js";
 import type { RateLimiter } from "./rate-limit.js";
 import type { AuthRepository } from "./repository.js";
@@ -16,6 +17,8 @@ import {
 export const LIMITS = {
   signup: { limit: 5, windowSec: 60 * 60 },
   login: { limit: 10, windowSec: 15 * 60 },
+  resendPerIp: { limit: 5, windowSec: 60 * 60 },
+  resendPerEmail: { limit: 3, windowSec: 60 * 60 },
 } as const;
 
 export type AuthConfig = {
@@ -84,14 +87,36 @@ export class AuthService {
       },
     });
 
-    const link = `${this.config.webAppUrl}/verify-email?token=${encodeURIComponent(token)}`;
-    await this.mailer.send({
-      to: email,
-      subject: "Bitte bestätige deine E-Mail-Adresse",
-      text: `Bestätige deine Adresse mit diesem Link (24 Stunden gültig):\n${link}`,
-      link,
-    });
+    await this.sendVerification(email, token);
     this.log.info({ userId }, "user signed up");
+  }
+
+  /**
+   * New verification link (story 84826ba9). Unknown or already verified
+   * addresses are a silent no-op — the caller always sees the same answer.
+   */
+  async resendVerification(email: string, ip: string): Promise<void> {
+    await this.limit(`resend:ip:${ip}`, LIMITS.resendPerIp);
+    await this.limit(`resend:email:${email}`, LIMITS.resendPerEmail);
+
+    const user = await this.repo.findUserByEmail(email);
+    if (!user || user.emailVerifiedAt) return;
+
+    const token = newOpaqueToken();
+    const replaced = await this.repo.replaceVerificationToken(user.id, {
+      id: uuidv7(),
+      tokenHash: hashToken(token),
+      expiresAt: new Date(Date.now() + VERIFICATION_TOKEN_TTL_SECONDS * 1000),
+    });
+    if (!replaced) return; // verified in the meantime
+    await this.sendVerification(email, token);
+    this.log.info({ userId: user.id }, "verification link resent");
+  }
+
+  private async sendVerification(email: string, token: string) {
+    const link = `${this.config.webAppUrl}/verify-email?token=${encodeURIComponent(token)}`;
+    const mail = verificationMail(link, VERIFICATION_TOKEN_TTL_SECONDS / 3600);
+    await this.mailer.send({ to: email, ...mail, link });
   }
 
   async verifyEmail(token: string): Promise<boolean> {

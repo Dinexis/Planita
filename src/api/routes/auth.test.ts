@@ -105,6 +105,75 @@ describe("signup", () => {
   });
 });
 
+describe("signup mail (84826ba9)", () => {
+  it("sends exactly one mail with text and HTML", async () => {
+    const ctx = makeTestApp();
+    await ctx.app.request(
+      "/auth/signup",
+      json({ email: EMAIL, password: PASSWORD }),
+    );
+    expect(ctx.mailer.sent).toHaveLength(1);
+    const mail = ctx.mailer.sent[0];
+    expect(mail?.to).toBe("ada@example.org");
+    expect(mail?.subject).toBe("Bitte bestätige deine E-Mail-Adresse");
+    expect(mail?.html).toContain("Adresse bestätigen");
+    expect(mail?.text).toContain(mail?.link ?? "missing");
+  });
+});
+
+describe("resend-verification (84826ba9)", () => {
+  const resend = (ctx: ReturnType<typeof makeTestApp>, email = EMAIL) =>
+    ctx.app.request("/auth/resend-verification", json({ email }));
+
+  it("unverified: 202, new link works, the old one no longer does", async () => {
+    const ctx = makeTestApp();
+    await ctx.app.request(
+      "/auth/signup",
+      json({ email: EMAIL, password: PASSWORD }),
+    );
+    const oldLink = ctx.mailer.sent[0]?.link ?? "";
+    const res = await resend(ctx);
+    expect(res.status).toBe(202);
+    expect(await res.json()).toEqual({ status: "sent_if_applicable" });
+    expect(ctx.mailer.sent).toHaveLength(2);
+    const newLink = ctx.mailer.sent[1]?.link ?? "";
+    expect(newLink).not.toBe(oldLink);
+    expect((await ctx.app.request(verifyPath(oldLink))).status).toBe(400);
+    expect((await ctx.app.request(verifyPath(newLink))).status).toBe(200);
+  });
+
+  it("unknown and verified addresses: same 202, no mail", async () => {
+    const ctx = makeTestApp();
+    await signupAndVerify(ctx);
+    const before = ctx.mailer.sent.length;
+    const verified = await resend(ctx);
+    const unknown = await resend(ctx, "nobody@example.org");
+    for (const r of [verified, unknown]) {
+      expect(r.status).toBe(202);
+      expect(await r.json()).toEqual({ status: "sent_if_applicable" });
+    }
+    expect(ctx.mailer.sent).toHaveLength(before);
+  });
+
+  it("rate-limits 3 per address and 5 per IP per hour", async () => {
+    const ctx = makeTestApp();
+    for (let i = 0; i < 3; i++) expect((await resend(ctx)).status).toBe(202);
+    const perEmail = await resend(ctx);
+    expect(perEmail.status).toBe(429);
+    expect(await perEmail.json()).toMatchObject({ error: "rate_limited" });
+
+    const other = makeTestApp();
+    for (let i = 0; i < 5; i++)
+      expect((await resend(other, `u${i}@example.org`)).status).toBe(202);
+    expect((await resend(other, "u9@example.org")).status).toBe(429);
+  });
+
+  it("rejects an invalid body with 400", async () => {
+    const ctx = makeTestApp();
+    expect((await resend(ctx, "not-an-email")).status).toBe(400);
+  });
+});
+
 describe("verify-email", () => {
   it("verifies once; reuse and unknown tokens are 400", async () => {
     const ctx = makeTestApp();
