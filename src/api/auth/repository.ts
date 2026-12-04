@@ -8,14 +8,21 @@ import {
   userRoles,
   users,
 } from "#shared/db/schema.js";
+import type { TenantStatus } from "#shared/tenants.js";
 import type { Db } from "../db/client.js";
+import { runWithTenant } from "../db/tenant-context.js";
 
 export type UserRecord = {
   id: string;
   email: string;
   passwordHash: string;
   emailVerifiedAt: Date | null;
+  /** The login's tenant (ADR-006) — everything after the lookup runs in it. */
+  tenantId: string;
+  tenantStatus: TenantStatus;
 };
+
+export type UserIdentity = Omit<UserRecord, "passwordHash">;
 
 export type RefreshTokenRecord = {
   id: string;
@@ -27,6 +34,7 @@ export type RefreshTokenRecord = {
 };
 
 export type NewUser = {
+  tenantId: string;
   userId: string;
   email: string;
   passwordHash: string;
@@ -42,12 +50,17 @@ export type NewRefreshToken = {
 };
 
 /** All auth persistence goes through here (ADR-004: no SQL in endpoints). */
+/**
+ * The two user lookups work without a tenant context (pre-auth, SECURITY
+ * DEFINER functions of migration 0022). Every other user/role method must run
+ * inside runWithTenant() of the user's tenant — RLS hides the rows otherwise.
+ */
 export interface AuthRepository {
   findUserByEmail(email: string): Promise<UserRecord | null>;
-  findUserById(id: string): Promise<UserRecord | null>;
-  /** User + default role + verification token, atomically. */
+  findUserById(id: string): Promise<UserIdentity | null>;
+  /** User + default role of `user.tenantId` + verification token, atomically. */
   createUserWithVerification(user: NewUser): Promise<void>;
-  /** Marks the token used and the user verified in one statement; null if unusable. */
+  /** Marks the token used and the user verified in one statement; null if unusable. Finds the tenant itself. */
   consumeVerificationToken(
     tokenHash: string,
   ): Promise<{ userId: string } | null>;
@@ -71,36 +84,50 @@ export interface AuthRepository {
   revokeAllForUser(userId: string): Promise<void>;
 }
 
+type LookupRow = {
+  id: string;
+  tenantId: string;
+  email: string;
+  emailVerifiedAt: string | Date | null;
+  tenantStatus: TenantStatus;
+};
+
+const toIdentity = (r: LookupRow): UserIdentity => ({
+  id: r.id,
+  tenantId: r.tenantId,
+  email: r.email,
+  emailVerifiedAt: r.emailVerifiedAt ? new Date(r.emailVerifiedAt) : null,
+  tenantStatus: r.tenantStatus,
+});
+
 export class DrizzleAuthRepository implements AuthRepository {
   constructor(private readonly db: Db) {}
 
   async findUserByEmail(email: string) {
-    const [row] = await this.db
-      .select({
-        id: users.id,
-        email: users.email,
-        passwordHash: users.passwordHash,
-        emailVerifiedAt: users.emailVerifiedAt,
-      })
-      .from(users)
-      .where(eq(users.email, email));
-    return row ?? null;
+    const r = await this.db.execute<LookupRow & { passwordHash: string }>(sql`
+      select id, tenant_id as "tenantId", password_hash as "passwordHash",
+        email_verified_at as "emailVerifiedAt", tenant_status as "tenantStatus"
+      from auth_user_by_email(${email})`);
+    const row = r.rows[0];
+    return row
+      ? { ...toIdentity({ ...row, email }), passwordHash: row.passwordHash }
+      : null;
   }
 
   async findUserById(id: string) {
-    const [row] = await this.db
-      .select({
-        id: users.id,
-        email: users.email,
-        passwordHash: users.passwordHash,
-        emailVerifiedAt: users.emailVerifiedAt,
-      })
-      .from(users)
-      .where(eq(users.id, id));
-    return row ?? null;
+    const r = await this.db.execute<LookupRow & { email: string }>(sql`
+      select id, tenant_id as "tenantId", email,
+        email_verified_at as "emailVerifiedAt", tenant_status as "tenantStatus"
+      from auth_user_by_id(${id}::uuid)`);
+    const row = r.rows[0];
+    return row ? toIdentity(row) : null;
   }
 
-  async createUserWithVerification(user: NewUser) {
+  createUserWithVerification(user: NewUser) {
+    return runWithTenant(user.tenantId, () => this.insertUser(user));
+  }
+
+  private async insertUser(user: NewUser) {
     const [defaultRole] = await this.db
       .select({ id: roles.id })
       .from(roles)
@@ -127,6 +154,18 @@ export class DrizzleAuthRepository implements AuthRepository {
   }
 
   async consumeVerificationToken(tokenHash: string) {
+    // The token tables carry no tenant; the user's tenant comes from the
+    // pre-auth lookup, then the existing single statement runs inside it.
+    const open = await this.db.execute<{ userId: string }>(sql`
+      select user_id as "userId" from ${emailVerificationTokens}
+      where token_hash = ${tokenHash} and used_at is null and expires_at > now()`);
+    const userId = open.rows[0]?.userId;
+    const owner = userId ? await this.findUserById(userId) : null;
+    if (!owner) return null;
+    return runWithTenant(owner.tenantId, () => this.consume(tokenHash));
+  }
+
+  private async consume(tokenHash: string) {
     const result = await this.db.execute<{ id: string }>(sql`
       with consumed as (
         update ${emailVerificationTokens}

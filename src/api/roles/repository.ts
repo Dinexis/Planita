@@ -120,7 +120,8 @@ export class DrizzleRoleRepository implements RoleRepository {
     // second statement sees everything committed before the lock was granted.
     const [, result] = await this.db.batch([
       this.db.execute(
-        sql`select pg_advisory_xact_lock(hashtext(${ROLES_MANAGE}))`,
+        // Per tenant (8fea1e0b): tenants never serialise each other.
+        sql`select pg_advisory_xact_lock(hashtext(${ROLES_MANAGE} || ':' || current_setting('app.tenant_id')))`,
       ),
       this.db.execute<Outcome>(sql`
         with

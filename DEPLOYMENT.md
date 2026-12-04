@@ -109,6 +109,38 @@ railway ssh --service api --environment production -- node dist/api/scripts/gran
 
 Die Ausgabe nennt nur die Benutzer-ID, nie die E-Mail-Adresse.
 
+Beide Skripte (`roles:grant`, `db:seed:user`) arbeiten in **einem Mandanten**
+(ADR-006): ohne Angabe in Mandant 1, sonst mit `--tenant <uuid>`. Sie sehen nur
+Nutzer und Rollen dieses Mandanten.
+
+```bash
+npm run roles:grant -- planerin@example.org planner --tenant <mandanten-id>
+```
+
+## Mandantentrennung (8fea1e0b, ADR-006)
+
+Jede fachliche Tabelle hat `tenant_id`; die Datenbank trennt die Mandanten per
+Row Level Security. Die App arbeitet bei jeder Anfrage als Rolle
+`schichtplaner_app` im Mandanten aus dem Access-Token, der Neon-Login
+(Owner) bleibt für Migrationen. Alle Bestandsdaten gehören Mandant 1
+(`01a2414c-b7ca-763e-b610-d59f4be65120`).
+
+Die Einführung läuft in **zwei Releases**, damit jede Migration zur vorherigen
+App-Version passt (ADR-009):
+
+1. **Deploy 1** — Migrationen `0021_tenants` und `0022_tenant_rls_prepare`:
+   Mandanten-Spalten, Rolle, Rechte, Trennregeln (noch **aus**), App mit
+   Mandanten-Kontext. Für Nutzer ändert sich nichts; alte Access-Tokens ohne
+   Mandant werden still per Refresh erneuert.
+   Auf Staging prüfen: Anmelden, Mitarbeiter, Standorte, Schichtplan-Woche,
+   Veröffentlichung, Änderungsverlauf und Rollen-Seite zeigen dasselbe wie vorher.
+2. **Deploy 2** — Migration `0023_tenant_rls_enable`: Trennung **an** und
+   `tenant_id` kommt aus dem Mandanten der Anfrage. Erst einspielen, wenn
+   Deploy 1 auf derselben Umgebung läuft.
+
+Production bekommt die beiden Releases in derselben Reihenfolge, jeweils nach
+Prüfung auf Staging. Voraussetzung ist Postgres ab 16 (`GRANT … WITH SET`).
+
 ## Einmalige Einstellungen in der Railway-Oberfläche
 
 Nur beim ersten Aufsetzen nötig, heute erledigt:

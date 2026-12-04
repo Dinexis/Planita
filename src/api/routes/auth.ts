@@ -91,6 +91,12 @@ export function authRoutes({ service, cookiePolicy, clientIp }: AuthRouteDeps) {
         403,
       );
     }
+    if (result.kind === "tenant_suspended") {
+      return c.json(
+        { error: "tenant_suspended", requestId: c.get("requestId") },
+        403,
+      );
+    }
     setRefreshCookie(c, result.session.refreshToken, cookiePolicy);
     return c.json(tokenBody(result.session), 200);
   });
@@ -102,6 +108,13 @@ export function authRoutes({ service, cookiePolicy, clientIp }: AuthRouteDeps) {
       return c.json(
         { error: "unauthorized", requestId: c.get("requestId") },
         401,
+      );
+    }
+    if (result.kind === "tenant_suspended") {
+      clearRefreshCookie(c, cookiePolicy);
+      return c.json(
+        { error: "tenant_suspended", requestId: c.get("requestId") },
+        403,
       );
     }
     setRefreshCookie(c, result.session.refreshToken, cookiePolicy);

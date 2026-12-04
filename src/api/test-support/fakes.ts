@@ -58,6 +58,8 @@ export class InMemoryAuthRepository implements AuthRepository {
       email: user.email,
       passwordHash: user.passwordHash,
       emailVerifiedAt: null,
+      tenantId: user.tenantId,
+      tenantStatus: "active",
     });
     this.userPermissions.set(user.userId, []); // default role "member": no permissions
     this.verifications.set(user.verification.tokenHash, {

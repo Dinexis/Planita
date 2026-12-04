@@ -148,6 +148,20 @@
       "when": 1796372973760,
       "tag": "0020_role_management",
       "breakpoints": true
+    },
+    {
+      "idx": 21,
+      "version": "7",
+      "when": 1796391988292,
+      "tag": "0021_tenants",
+      "breakpoints": true
+    },
+    {
+      "idx": 22,
+      "version": "7",
+      "when": 1796392013678,
+      "tag": "0022_tenant_rls_prepare",
+      "breakpoints": true
     }
   ]
 }

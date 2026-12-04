@@ -9,13 +9,15 @@ const ISSUER = "schichtplaner";
 
 const AccessClaims = z.object({
   sub: z.uuid(),
+  /** Tenant of the login (ADR-006). Tokens from before tenants lack it → 401 → refresh. */
+  tid: z.uuid(),
   permissions: z.array(z.string()),
   iss: z.literal(ISSUER),
   exp: z.number(),
 });
 
 export async function signAccessToken(
-  claims: { sub: string; permissions: readonly string[] },
+  claims: { sub: string; tid: string; permissions: readonly string[] },
   secret: string,
   now = new Date(),
 ): Promise<string> {
@@ -23,6 +25,7 @@ export async function signAccessToken(
   return sign(
     {
       sub: claims.sub,
+      tid: claims.tid,
       permissions: [...claims.permissions],
       iss: ISSUER,
       iat,
@@ -37,10 +40,14 @@ export async function signAccessToken(
 export async function verifyAccessToken(
   token: string,
   secret: string,
-): Promise<{ sub: string; permissions: string[] } | null> {
+): Promise<{ sub: string; tid: string; permissions: string[] } | null> {
   try {
     const payload = AccessClaims.parse(await verify(token, secret, "HS256"));
-    return { sub: payload.sub, permissions: payload.permissions };
+    return {
+      sub: payload.sub,
+      tid: payload.tid,
+      permissions: payload.permissions,
+    };
   } catch {
     return null;
   }

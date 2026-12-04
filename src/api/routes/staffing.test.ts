@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import { Location, SEEDED_KIND_IDS } from "#shared/locations.js";
 import { Staffing } from "#shared/staffing.js";
+import { MANDANT_1_ID } from "#shared/tenants.js";
 import { signAccessToken } from "../auth/tokens.js";
 import { makeTestApp, TEST_SECRET } from "../test-support/fakes.js";
 
@@ -9,7 +10,7 @@ const MEMBER = "01a1b4ea-7b22-7679-af8a-a22acdbb9002";
 const UNKNOWN = "01a1b4ea-7b22-7679-af8a-a22acdbb9fff";
 
 const auth = async (sub: string, permissions: string[]) => ({
-  Authorization: `Bearer ${await signAccessToken({ sub, permissions }, TEST_SECRET)}`,
+  Authorization: `Bearer ${await signAccessToken({ sub, tid: MANDANT_1_ID, permissions }, TEST_SECRET)}`,
 });
 const planner = () => auth(PLANNER, ["locations.manage"]);
 const member = () => auth(MEMBER, []);
