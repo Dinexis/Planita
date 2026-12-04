@@ -24,9 +24,11 @@ import {
   MAX_PUBLISH_WEEKS,
   OverrideInput,
   OverrideUpdate,
+  type PrintFallback,
   type PublicationDiff,
   PublishInput,
   planCopy,
+  printPlan,
   publicationDiff,
   ReopenDaysInput,
   type ScheduleWeek,
@@ -447,6 +449,64 @@ export function scheduleRoutes(
     const start = mondayOf(typeof from === "string" ? from : from.data);
     const { weeks } = await publicationWeeks(start, n);
     return c.json({ weeks: weeks.map(({ count: _, ...w }) => w) }, 200);
+  });
+
+  // Aushang (1dbc152e): exactly the published snapshots; schedule.manage via
+  // scheduleGuard (not a READ_ROUTE). Read-only, so no audit entry.
+  app.get("/schedule/print", async (c) => {
+    const from = IsoDate.safeParse(c.req.query("from"));
+    if (!from.success) return badDate(c, "from");
+    const n = Number(c.req.query("weeks") ?? 1);
+    if (!Number.isInteger(n) || n < 1 || n > MAX_PUBLISH_WEEKS)
+      return c.json(
+        {
+          error: "validation_failed",
+          issues: [{ field: "weeks", message: "1 bis 12 Wochen." }],
+          requestId: c.get("requestId"),
+        },
+        400,
+      );
+    const start = mondayOf(from.data);
+    const last = addDays(start, (n - 1) * 7);
+    const pubs = await repo.publications(start, last);
+    const legacy = pubs.filter(
+      (p) =>
+        !p.snapshot.locations || !p.snapshot.employees || !p.snapshot.closures,
+    );
+    let fallback: PrintFallback = {
+      locationNames: {},
+      employeeNames: {},
+      overrides: [],
+    };
+    if (legacy.length > 0) {
+      const ids = (pick: (p: (typeof legacy)[number]) => string[]) => [
+        ...new Set(legacy.flatMap(pick)),
+      ];
+      const [names, data] = await Promise.all([
+        repo.printNames(
+          ids((p) => p.snapshot.assignments.map((a) => a.employeeId)),
+          ids((p) => [
+            ...p.snapshot.shifts.map((s) => s.locationId),
+            ...p.snapshot.assignments.map((a) => a.locationId),
+          ]),
+        ),
+        repo.range(start, addDays(last, 6), today()),
+      ]);
+      const closedIds = data.overrides
+        .filter((o) => o.kind === "closed")
+        .map((o) => o.locationId)
+        .filter((id) => !(id in names.locations));
+      const more =
+        closedIds.length > 0
+          ? (await repo.printNames([], [...new Set(closedIds)])).locations
+          : {};
+      fallback = {
+        locationNames: { ...names.locations, ...more },
+        employeeNames: names.employees,
+        overrides: data.overrides,
+      };
+    }
+    return c.json(printPlan(pubs, start, n, fallback), 200);
   });
 
   app.post("/schedule/publications", async (c) => {

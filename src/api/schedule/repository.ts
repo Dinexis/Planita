@@ -144,6 +144,14 @@ export interface ScheduleRepository {
   ): Promise<number>;
   /** "Vorname Nachname" by id, including inactive employees. */
   employeeNames(ids: string[]): Promise<Record<string, string>>;
+  /** Current names incl. inactive rows — print fallback for old snapshots (1dbc152e). */
+  printNames(
+    employeeIds: string[],
+    locationIds: string[],
+  ): Promise<{
+    employees: Record<string, { firstName: string; lastName: string }>;
+    locations: Record<string, string>;
+  }>;
   /** Date of the employee's last assignment on or after `from`, or null. */
   lastAssignmentDate(employeeId: string, from: string): Promise<string | null>;
   get(id: string): Promise<Assignment | null>;
@@ -455,6 +463,26 @@ export class DrizzleScheduleRepository implements ScheduleRepository {
       select id, first_name || ' ' || last_name as name from ${employees}
       where id::text in (select jsonb_array_elements_text(${JSON.stringify(ids)}::jsonb))`);
     return Object.fromEntries(r.rows.map((x) => [x.id, x.name]));
+  }
+
+  async printNames(employeeIds: string[], locationIds: string[]) {
+    const [emps, locs] = await Promise.all([
+      this.db.execute<{ id: string; firstName: string; lastName: string }>(sql`
+        select id, first_name as "firstName", last_name as "lastName" from ${employees}
+        where id::text in (select jsonb_array_elements_text(${JSON.stringify(employeeIds)}::jsonb))`),
+      this.db.execute<{ id: string; name: string }>(sql`
+        select id, name from ${locations}
+        where id::text in (select jsonb_array_elements_text(${JSON.stringify(locationIds)}::jsonb))`),
+    ]);
+    return {
+      employees: Object.fromEntries(
+        emps.rows.map(({ id, firstName, lastName }) => [
+          id,
+          { firstName, lastName },
+        ]),
+      ),
+      locations: Object.fromEntries(locs.rows.map((l) => [l.id, l.name])),
+    };
   }
 
   async lastAssignmentDate(employeeId: string, from: string) {

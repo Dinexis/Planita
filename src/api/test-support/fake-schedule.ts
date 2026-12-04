@@ -249,6 +249,25 @@ export class InMemoryScheduleRepository implements ScheduleRepository {
     );
   }
 
+  async printNames(employeeIds: string[], locationIds: string[]) {
+    return {
+      employees: Object.fromEntries(
+        employeeIds.flatMap((id) => {
+          const e = this.deps.employees.rows.get(id);
+          return e
+            ? [[id, { firstName: e.firstName, lastName: e.lastName }]]
+            : [];
+        }),
+      ),
+      locations: Object.fromEntries(
+        locationIds.flatMap((id) => {
+          const l = this.deps.locations.rows.get(id);
+          return l ? [[id, l.name]] : [];
+        }),
+      ),
+    };
+  }
+
   async lastAssignmentDate(employeeId: string, from: string) {
     const dates = [...this.rows.values()]
       .filter((a) => a.employeeId === employeeId && a.date >= from)

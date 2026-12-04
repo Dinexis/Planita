@@ -8,6 +8,7 @@ import {
   formatDate,
   formatRule,
   IsoDate,
+  isoWeek,
   isSoft,
   mondayOf,
   rulesOn,
@@ -196,9 +197,25 @@ export const PublishedShift = z.object({
   people: z.number().int(),
 });
 export type PublishedShift = z.infer<typeof PublishedShift>;
+/** Names and closures as published (1dbc152e) — optional: older snapshots lack them. */
+export const PublishedLocation = z.object({ id: z.uuid(), name: z.string() });
+export const PublishedEmployee = z.object({
+  id: z.uuid(),
+  firstName: z.string(),
+  lastName: z.string(),
+});
+export const PublishedClosure = z.object({
+  locationId: z.uuid(),
+  date: z.string(),
+  reason: z.string().nullable(),
+});
 export const PublicationSnapshot = z.object({
   assignments: z.array(PublishedAssignment),
   shifts: z.array(PublishedShift),
+  locations: z.array(PublishedLocation).optional(),
+  /** first and last name only — never contact data (1dbc152e AC6) */
+  employees: z.array(PublishedEmployee).optional(),
+  closures: z.array(PublishedClosure).optional(),
 });
 export type PublicationSnapshot = z.infer<typeof PublicationSnapshot>;
 export const PublicationInfo = z.object({
@@ -1258,9 +1275,13 @@ export type PublicationWeek = z.infer<typeof PublicationWeek>;
 export const PublicationList = z.object({ weeks: z.array(PublicationWeek) });
 export type PublicationList = z.infer<typeof PublicationList>;
 
-/** Snapshot of one week (Mon–Sun) of all active locations in `data`. */
+/**
+ * Snapshot of one week (Mon–Sun) of all active locations in `data`, with the
+ * names and closure reasons the print needs (1dbc152e).
+ */
 export function buildSnapshot(
-  data: Pick<ScheduleWeek, "locations" | "assignments" | "overrides">,
+  data: Pick<ScheduleWeek, "locations" | "assignments" | "overrides"> &
+    Partial<Pick<ScheduleWeek, "employees">>,
   weekStart: string,
 ): PublicationSnapshot {
   const end = addDays(weekStart, 6);
@@ -1287,7 +1308,34 @@ export function buildSnapshot(
           people: s.people,
         });
     }
-  return { assignments, shifts: shifts.sort(byPlace) };
+  const assigned = new Set(assignments.map((a) => a.employeeId));
+  const locationIds = new Set(data.locations.map((l) => l.id));
+  return {
+    assignments,
+    shifts: shifts.sort(byPlace),
+    locations: data.locations.map(({ id, name }) => ({ id, name })),
+    employees: (data.employees ?? [])
+      .filter((e) => assigned.has(e.id))
+      .map(({ id, firstName, lastName }) => ({ id, firstName, lastName })),
+    closures: data.overrides
+      .filter(
+        (o) =>
+          o.kind === "closed" &&
+          o.date >= weekStart &&
+          o.date <= end &&
+          locationIds.has(o.locationId),
+      )
+      .map((o) => ({
+        locationId: o.locationId,
+        date: o.date,
+        reason: o.reason ?? null,
+      }))
+      .sort(
+        (a, b) =>
+          a.date.localeCompare(b.date) ||
+          a.locationId.localeCompare(b.locationId),
+      ),
+  };
 }
 
 const byPlace = (
@@ -1631,4 +1679,143 @@ export function qualificationGapText(
     ? `${q.name}${q.active ? "" : " (deaktiviert)"}`
     : "Qualifikation";
   return `${name} ${gap.start}–${gap.end}: ${gap.required - gap.present} fehlt`;
+}
+
+// --- Aushang drucken (1dbc152e) ------------------------------------------------------
+const PrintTimes = z.object({ start: z.string(), end: z.string() });
+export const PrintDay = z.object({
+  date: z.string(),
+  closed: z.object({ reason: z.string().nullable() }).nullable(),
+  shifts: z.array(PrintTimes),
+  /** name only, "Nachname, Vorname" — no contact data (AC6) */
+  assignments: z.array(PrintTimes.extend({ name: z.string() })),
+});
+export type PrintDay = z.infer<typeof PrintDay>;
+export const PrintLocation = z.object({
+  id: z.uuid(),
+  name: z.string(),
+  days: z.array(PrintDay),
+});
+export type PrintLocation = z.infer<typeof PrintLocation>;
+export const PrintWeek = z.object({
+  start: z.string(),
+  isoWeek: z.number().int(),
+  published: z.boolean(),
+  publishedAt: z.iso.datetime({ offset: true }).nullable(),
+  locations: z.array(PrintLocation),
+});
+export type PrintWeek = z.infer<typeof PrintWeek>;
+export const PrintPlan = z.object({ weeks: z.array(PrintWeek) });
+export type PrintPlan = z.infer<typeof PrintPlan>;
+
+/** Current data for snapshots published before 1dbc152e (legacy fallback). */
+export type PrintFallback = {
+  /** current names, deactivated locations included */
+  locationNames: Record<string, string>;
+  employeeNames: Record<string, { firstName: string; lastName: string }>;
+  /** current overrides of the range; only `closed` ones are used */
+  overrides: readonly Pick<
+    ShiftOverride,
+    "locationId" | "date" | "kind" | "reason"
+  >[];
+};
+
+const byName = (a: { name: string }, b: { name: string }) =>
+  a.name.localeCompare(b.name, "de");
+
+/**
+ * The print of `weeks` weeks from Monday `from`: exactly the published
+ * snapshots, one entry per location and week; unpublished weeks are flagged.
+ */
+export function printPlan(
+  pubs: readonly Pick<Publication, "weekStart" | "publishedAt" | "snapshot">[],
+  from: string,
+  weeks: number,
+  fallback: PrintFallback,
+): PrintPlan {
+  return {
+    weeks: Array.from({ length: weeks }, (_, i): PrintWeek => {
+      const start = addDays(from, i * 7);
+      const week = { start, isoWeek: isoWeek(start) };
+      const p = pubs.find((x) => x.weekStart === start);
+      if (!p)
+        return { ...week, published: false, publishedAt: null, locations: [] };
+      const snap = p.snapshot;
+      const end = addDays(start, 6);
+
+      // Legacy snapshots (before 1dbc152e) carry no names and closures:
+      // fall back to the current data, the best possible approximation.
+      const closures =
+        snap.closures ??
+        fallback.overrides
+          .filter(
+            (o) => o.kind === "closed" && o.date >= start && o.date <= end,
+          )
+          .map((o) => ({
+            locationId: o.locationId,
+            date: o.date,
+            reason: o.reason ?? null,
+          }));
+      const locations =
+        snap.locations ??
+        [
+          ...new Set([
+            ...snap.shifts.map((s) => s.locationId),
+            ...snap.assignments.map((a) => a.locationId),
+            ...closures.map((c) => c.locationId),
+          ]),
+        ].map((id) => ({
+          id,
+          name: fallback.locationNames[id] ?? "unbekannter Standort",
+        }));
+      const people = new Map(
+        (snap.employees ?? []).map((e) => [e.id, e] as const),
+      );
+      const nameOf = (id: string) => {
+        const e = people.get(id) ?? fallback.employeeNames[id];
+        return e ? `${e.lastName}, ${e.firstName}` : "unbekannt";
+      };
+
+      return {
+        ...week,
+        published: true,
+        publishedAt: p.publishedAt,
+        locations: [...locations].sort(byName).map((l) => ({
+          id: l.id,
+          name: l.name,
+          days: Array.from({ length: 7 }, (_, d) => addDays(start, d)).flatMap(
+            (date): PrintDay[] => {
+              const closure = closures.find(
+                (c) => c.locationId === l.id && c.date === date,
+              );
+              if (closure)
+                return [
+                  {
+                    date,
+                    closed: { reason: closure.reason },
+                    shifts: [],
+                    assignments: [],
+                  },
+                ];
+              const shifts = snap.shifts
+                .filter((s) => s.locationId === l.id && s.date === date)
+                .map(({ start, end }) => ({ start, end }))
+                .sort((a, b) => a.start.localeCompare(b.start));
+              const assignments = snap.assignments
+                .filter((a) => a.locationId === l.id && a.date === date)
+                .map((a) => ({
+                  name: nameOf(a.employeeId),
+                  start: a.start,
+                  end: a.end,
+                }))
+                .sort((a, b) => a.start.localeCompare(b.start) || byName(a, b));
+              return shifts.length + assignments.length > 0
+                ? [{ date, closed: null, shifts, assignments }]
+                : [];
+            },
+          ),
+        })),
+      };
+    }),
+  };
 }

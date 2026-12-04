@@ -16,6 +16,7 @@ import { StaffingFormPage } from "@/pages/locations/StaffingFormPage";
 import { NotFoundPage } from "@/pages/NotFoundPage";
 import { RolesPage } from "@/pages/roles/RolesPage";
 import { SignupPage } from "@/pages/SignupPage";
+import { PrintPage } from "@/pages/schedule/PrintPage";
 import { SchedulePage } from "@/pages/schedule/SchedulePage";
 import { VerifyEmailPage } from "@/pages/VerifyEmailPage";
 import { LocationKindsPage } from "./pages/locations/LocationKindsPage";
@@ -135,6 +136,14 @@ export function App() {
               element={
                 <RequireAuth>
                   <SchedulePage />
+                </RequireAuth>
+              }
+            />
+            <Route
+              path="/schichtplan/aushang"
+              element={
+                <RequireAuth>
+                  <PrintPage />
                 </RequireAuth>
               }
             />

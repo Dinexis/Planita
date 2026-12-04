@@ -118,6 +118,7 @@ describe("Planungsassistenz may not", () => {
     ["GET", () => `/schedule/alone-impact?assignmentId=${ID}`],
     ["GET", () => "/schedule/publications"],
     ["GET", () => "/schedule/copies"],
+    ["GET", () => `/schedule/print?from=${MON}&weeks=1`],
     ["POST", () => "/schedule/assignments"],
     ["DELETE", () => `/schedule/assignments/${ID}`],
     ["POST", () => "/schedule/closures"],

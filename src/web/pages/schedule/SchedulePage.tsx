@@ -53,6 +53,7 @@ import { AssignDialog, type Shift } from "./AssignDialog";
 import { CloseDaysDialog, type CloseMode } from "./CloseDaysDialog";
 import { CopyList } from "./CopyList";
 import { CopyWeekDialog } from "./CopyWeekDialog";
+import { PrintDialog } from "./PrintDialog";
 import { PublishDialog } from "./PublishDialog";
 import { ScheduleHistory } from "./ScheduleHistory";
 import { employeeColor, layoutLanes, minuteAt, timeRange } from "./timeline";
@@ -950,6 +951,7 @@ export function SchedulePage() {
   const [shift, setShift] = useState<Shift | null>(null);
   const [copying, setCopying] = useState(false);
   const [publishing, setPublishing] = useState(false);
+  const [printing, setPrinting] = useState(false);
   const [closing, setClosing] = useState<{
     mode: CloseMode;
     preset?: { date: string; locationId: string };
@@ -1015,6 +1017,15 @@ export function SchedulePage() {
               onClick={() => setPublishing(true)}
             >
               Veröffentlichen
+            </Button>
+          )}
+          {canEdit && (
+            <Button
+              size="sm"
+              variant="outline"
+              onClick={() => setPrinting(true)}
+            >
+              Drucken / PDF
             </Button>
           )}
           {edit && week && week.locations.length > 0 && (
@@ -1183,6 +1194,9 @@ export function SchedulePage() {
           preselect={start >= thisWeek ? start : null}
           onClose={() => setPublishing(false)}
         />
+      )}
+      {printing && (
+        <PrintDialog start={start} onClose={() => setPrinting(false)} />
       )}
       {week && copying && (
         <CopyWeekDialog week={week} onClose={() => setCopying(false)} />

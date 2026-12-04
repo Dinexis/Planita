@@ -153,3 +153,35 @@
     }
   }
 }
+
+/* --- Aushang drucken (1dbc152e): A4, brand fonts, thin lines, no fills ---- */
+@page {
+  size: A4 portrait;
+  margin: 14mm;
+}
+@media print {
+  html,
+  body {
+    background: #fff;
+    color: #000;
+    font-size: 11pt;
+  }
+  .print-sheet {
+    break-after: page;
+    box-shadow: none;
+    background: #fff;
+  }
+  .print-sheet:last-of-type {
+    break-after: auto;
+  }
+  .print-table thead {
+    display: table-header-group;
+  }
+  .print-table tr {
+    break-inside: avoid;
+  }
+  .print-table td,
+  .print-table th {
+    color: #000;
+  }
+}
